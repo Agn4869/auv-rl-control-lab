@@ -124,6 +124,15 @@ C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\benchmark_td3_vs_p
 - `first_hit_step`
 - `terminal_code`
 
+注意：
+
+- 默认 `selection_mode=final`，表示比较两边训练结束后的最终策略。
+- `selection_mode=native_best` 允许比较各自 trainer 认定的 best，但这不是严格统一选模标准，只适合作为诊断。
+- 任务、reward、终止条件相关 override 应优先使用 `--shared_set key=value`，让 TD3 和 PPO 同时接收同一配置。
+- 如果分别使用 `--td3_set` 和 `--ppo_set` 修改 reward / env / termination 字段，脚本会默认拒绝运行；确实要做非公平诊断时，需要显式加 `--allow_unaligned_env`，产物会标记为 `alignment_status=unaligned`。
+- `tail_mean_abs_*` 只是 rollout 最后窗口诊断，不等价于严格稳态指标；判断保持能力时优先看 `tail_hold_pass`、`post_hit_*` 和 `rollout_end_reason`。
+- `terminal_code=0` 不一定代表成功，短 rollout 中经常只是 `rollout_end_reason=truncated_by_rollout_budget`。
+
 ### 4.6 Docker 路径
 
 如果以后要做更稳定的复现，可以继续使用根目录现有的 Docker 文件：

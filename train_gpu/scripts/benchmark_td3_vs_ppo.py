@@ -106,6 +106,29 @@ ROLLOUT_ENV_KEYS = (
 )
 
 
+BENCHMARK_ENV_KEYS = tuple(
+    dict.fromkeys(
+        (
+            "dt",
+            "fixed_target_depth",
+            "min_target_depth",
+            "max_target_depth",
+            "safety_depth_multiplier",
+            "depth_limit",
+            "pitch_limit_deg",
+            "u_limit",
+            "v_limit",
+            "w_limit",
+            "p_limit",
+            "q_limit",
+            "r_limit",
+            "stability_signal",
+            *ROLLOUT_ENV_KEYS,
+        )
+    )
+)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run PPO baseline and custom TD3 under the same preset, then write a unified comparison bundle."
@@ -116,8 +139,20 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--python_exe", default=sys.executable)
     parser.add_argument("--rollout_steps", type=int, default=240)
     parser.add_argument("--tail_window", type=int, default=80)
+    parser.add_argument("--selection_mode", choices=("final", "native_best"), default="final")
     parser.add_argument("--output_dir", default="")
     parser.add_argument("--list_presets", action="store_true")
+    parser.add_argument(
+        "--allow_unaligned_env",
+        action="store_true",
+        help="Allow TD3/PPO environment or reward differences and mark the run as unaligned.",
+    )
+    parser.add_argument(
+        "--shared_set",
+        action="append",
+        default=[],
+        help="Extra override in key=value form applied to both TD3 and PPO. Repeatable.",
+    )
     parser.add_argument(
         "--td3_set",
         action="append",
@@ -136,6 +171,17 @@ def parse_args() -> argparse.Namespace:
     return args
 
 
+def parse_override_map(items: list[str]) -> dict[str, str]:
+    overrides: dict[str, str] = {}
+    for item in items:
+        text = str(item).strip()
+        if not text or "=" not in text:
+            continue
+        key, value = text.split("=", 1)
+        overrides[key.strip().lstrip("-")] = value.strip()
+    return overrides
+
+
 def parse_override_items(items: list[str]) -> list[str]:
     args: list[str] = []
     for item in items:
@@ -148,6 +194,46 @@ def parse_override_items(items: list[str]) -> list[str]:
         else:
             args.append(f"--{text.lstrip('-')}")
     return args
+
+
+def compare_override_maps(
+    *,
+    shared_items: list[str],
+    td3_items: list[str],
+    ppo_items: list[str],
+) -> list[dict[str, Any]]:
+    shared = parse_override_map(shared_items)
+    td3 = {**shared, **parse_override_map(td3_items)}
+    ppo = {**shared, **parse_override_map(ppo_items)}
+    diffs: list[dict[str, Any]] = []
+    for key in BENCHMARK_ENV_KEYS:
+        td3_has = key in td3
+        ppo_has = key in ppo
+        if not td3_has and not ppo_has:
+            continue
+        td3_value = td3.get(key)
+        ppo_value = ppo.get(key)
+        if td3_value != ppo_value:
+            diffs.append({"key": key, "td3": td3_value, "ppo": ppo_value})
+    return diffs
+
+
+def normalize_for_compare(value: Any) -> Any:
+    if isinstance(value, float):
+        return round(value, 12)
+    if isinstance(value, (int, str, bool)) or value is None:
+        return value
+    return str(value)
+
+
+def compare_env_configs(td3_env: dict[str, Any], ppo_env: dict[str, Any]) -> list[dict[str, Any]]:
+    diffs: list[dict[str, Any]] = []
+    for key in BENCHMARK_ENV_KEYS:
+        td3_value = normalize_for_compare(td3_env.get(key))
+        ppo_value = normalize_for_compare(ppo_env.get(key))
+        if td3_value != ppo_value:
+            diffs.append({"key": key, "td3": td3_value, "ppo": ppo_value})
+    return diffs
 
 
 def run_command(command: list[str], *, cwd: Path, log_path: Path) -> None:
@@ -172,12 +258,23 @@ def run_command(command: list[str], *, cwd: Path, log_path: Path) -> None:
         raise RuntimeError(f"command failed ({result.returncode}): {' '.join(command)}")
 
 
-def preferred_rollout_artifact(train_summary: dict[str, Any], *, algo: str) -> tuple[Path, Path]:
+def preferred_rollout_artifact(
+    train_summary: dict[str, Any],
+    *,
+    algo: str,
+    selection_mode: str,
+) -> tuple[Path, Path, str]:
     artifacts = dict(train_summary.get("artifacts", {}))
     if str(algo).lower() == "ppo":
-        summary_path = artifacts.get("best_rollout_summary_path") or artifacts.get("final_rollout_summary_path")
-        trajectory_path = artifacts.get("best_rollout_trajectory_path") or artifacts.get("final_rollout_trajectory_path")
-        return Path(str(summary_path)), Path(str(trajectory_path))
+        if selection_mode == "native_best":
+            summary_path = artifacts.get("best_rollout_summary_path") or artifacts.get("final_rollout_summary_path")
+            trajectory_path = artifacts.get("best_rollout_trajectory_path") or artifacts.get("final_rollout_trajectory_path")
+            policy_source = "ppo_eval_callback_best" if artifacts.get("best_rollout_summary_path") else "final_fallback"
+        else:
+            summary_path = artifacts.get("final_rollout_summary_path")
+            trajectory_path = artifacts.get("final_rollout_trajectory_path")
+            policy_source = "final"
+        return Path(str(summary_path)), Path(str(trajectory_path)), policy_source
     raise ValueError(f"unsupported algo: {algo}")
 
 
@@ -208,6 +305,11 @@ def compute_common_rollout_metrics(
     success_depth_threshold: float,
     dt: float,
     tail_window: int,
+    rollout_steps_requested: int,
+    success_pitch_limit_deg: float,
+    success_depth_rate_threshold: float,
+    success_q_limit_deg_s: float,
+    success_stern_limit_deg: float,
 ) -> dict[str, Any]:
     step_rows = [row for row in rows if int(float(row.get("step", 0))) > 0]
     if not step_rows:
@@ -233,6 +335,36 @@ def compute_common_rollout_metrics(
     tail_q_deg_s = q_deg_s[-effective_tail_window:]
     tail_stern_deg = stern_deg[-effective_tail_window:]
     tail_depth_rate = depth_rate[-effective_tail_window:]
+    tail_success_mask = (
+        (tail_depth >= band_min)
+        & (tail_depth <= band_max)
+        & (np.abs(tail_pitch_deg) <= float(success_pitch_limit_deg))
+        & (np.abs(tail_depth_rate) <= float(success_depth_rate_threshold))
+        & (np.abs(tail_q_deg_s) <= float(success_q_limit_deg_s))
+        & (np.abs(tail_stern_deg) <= float(success_stern_limit_deg))
+    )
+    first_hit_step = int(first_hit_indices[0] + 1) if first_hit_indices.size else -1
+    if first_hit_indices.size:
+        post_hit_slice = slice(int(first_hit_indices[0]), None)
+        post_hit_depth_errors = depth_errors[post_hit_slice]
+        post_hit_depth_rate = depth_rate[post_hit_slice]
+        post_hit_pitch_deg = pitch_deg[post_hit_slice]
+        post_hit_stern_deg = stern_deg[post_hit_slice]
+        post_hit_in_band = in_band[post_hit_slice]
+    else:
+        post_hit_depth_errors = np.asarray([], dtype=np.float64)
+        post_hit_depth_rate = np.asarray([], dtype=np.float64)
+        post_hit_pitch_deg = np.asarray([], dtype=np.float64)
+        post_hit_stern_deg = np.asarray([], dtype=np.float64)
+        post_hit_in_band = np.asarray([], dtype=bool)
+
+    terminal_code = _terminal_code(step_rows)
+    if terminal_code and terminal_code > 0:
+        rollout_end_reason = "environment_terminal"
+    elif len(step_rows) >= int(rollout_steps_requested):
+        rollout_end_reason = "truncated_by_rollout_budget"
+    else:
+        rollout_end_reason = "stopped_before_budget_without_terminal_code"
 
     return {
         "steps": int(len(step_rows)),
@@ -251,7 +383,26 @@ def compute_common_rollout_metrics(
         "tail_mean_abs_q_deg_s": float(np.mean(np.abs(tail_q_deg_s))) if tail_q_deg_s.size else 0.0,
         "tail_mean_abs_stern_deg": float(np.mean(np.abs(tail_stern_deg))) if tail_stern_deg.size else 0.0,
         "tail_mean_abs_depth_rate": float(np.mean(np.abs(tail_depth_rate))) if tail_depth_rate.size else 0.0,
-        "first_hit_step": int(first_hit_indices[0] + 1) if first_hit_indices.size else -1,
+        "tail_success_constraint_steps": int(tail_success_mask.sum()),
+        "tail_success_constraint_ratio": float(tail_success_mask.sum() / max(effective_tail_window, 1)),
+        "tail_hold_pass": bool(tail_success_mask.size > 0 and bool(np.all(tail_success_mask))),
+        "post_hit_steps": int(post_hit_depth_errors.size),
+        "post_hit_mean_abs_depth_error": (
+            float(np.mean(np.abs(post_hit_depth_errors))) if post_hit_depth_errors.size else None
+        ),
+        "post_hit_mean_abs_depth_rate": (
+            float(np.mean(np.abs(post_hit_depth_rate))) if post_hit_depth_rate.size else None
+        ),
+        "post_hit_mean_abs_pitch_deg": (
+            float(np.mean(np.abs(post_hit_pitch_deg))) if post_hit_pitch_deg.size else None
+        ),
+        "post_hit_mean_abs_stern_deg": (
+            float(np.mean(np.abs(post_hit_stern_deg))) if post_hit_stern_deg.size else None
+        ),
+        "post_hit_in_band_ratio": (
+            float(post_hit_in_band.sum() / max(post_hit_in_band.size, 1)) if post_hit_in_band.size else None
+        ),
+        "first_hit_step": first_hit_step,
         "final_depth_in_band": bool(band_min <= float(depth[-1]) <= band_max),
         "max_abs_pitch_deg": float(np.max(np.abs(pitch_deg))) if pitch_deg.size else 0.0,
         "max_abs_q_deg_s": float(np.max(np.abs(q_deg_s))) if q_deg_s.size else 0.0,
@@ -259,7 +410,8 @@ def compute_common_rollout_metrics(
         "action_std": float(actions.std()) if actions.size else 0.0,
         "action_min": float(actions.min()) if actions.size else 0.0,
         "action_max": float(actions.max()) if actions.size else 0.0,
-        "terminal_code": _terminal_code(step_rows),
+        "terminal_code": terminal_code,
+        "rollout_end_reason": rollout_end_reason,
     }
 
 
@@ -282,15 +434,16 @@ def build_td3_rollout_command(
     train_summary: dict[str, Any],
     rollout_dir: Path,
     rollout_steps: int,
+    selection_mode: str,
 ) -> list[str]:
     summary = dict(train_summary.get("summary", {}))
     env_config = dict(train_summary.get("env_config", {}))
-    model_prefix = (
-        summary.get("best_model_prefix")
-        or dict(train_summary.get("artifacts", {})).get("best_model_prefix")
-        or summary.get("model_prefix")
-        or dict(train_summary.get("artifacts", {})).get("model_prefix")
-    )
+    artifacts = dict(train_summary.get("artifacts", {}))
+    if selection_mode == "native_best":
+        model_prefix = summary.get("best_model_prefix") or artifacts.get("best_model_prefix")
+    else:
+        model_prefix = summary.get("model_prefix") or artifacts.get("model_prefix")
+    model_prefix = model_prefix or summary.get("model_prefix") or artifacts.get("model_prefix")
     if not model_prefix:
         raise ValueError("TD3 train summary does not contain a usable model prefix")
 
@@ -328,21 +481,7 @@ def build_td3_rollout_command(
 
 
 def shared_env_signature(env_config: dict[str, Any]) -> dict[str, Any]:
-    keys = (
-        "fixed_target_depth",
-        "prop",
-        "max_steps",
-        "enable_proximity_reward",
-        "proximity_reward_mode",
-        "success_depth_threshold",
-        "success_hold_steps",
-        "reward_depth_coeff",
-        "reward_progress_coeff",
-        "reward_overshoot_coeff",
-        "near_target_stern_limit_band",
-        "near_target_stern_limit_min_scale",
-    )
-    return {key: env_config.get(key) for key in keys}
+    return {key: env_config.get(key) for key in BENCHMARK_ENV_KEYS}
 
 
 def write_markdown_report(payload: dict[str, Any], path: Path) -> None:
@@ -352,8 +491,12 @@ def write_markdown_report(payload: dict[str, Any], path: Path) -> None:
         "# PPO vs TD3 Comparison",
         "",
         f"- task_preset: `{payload['task_preset']}`",
+        f"- alignment_status: `{payload['benchmark_contract']['alignment_status']}`",
+        f"- selection_mode: `{payload['benchmark_contract']['selection_mode']}`",
         f"- rollout_steps: `{payload['runtime']['rollout_steps']}`",
         f"- tail_window: `{payload['runtime']['tail_window']}`",
+        "- tail metrics are last-window diagnostics, not strict steady-state proof.",
+        "- terminal_code=0 with rollout_end_reason=truncated_by_rollout_budget means the benchmark budget ended first.",
         "",
         "| Metric | TD3 | PPO |",
         "| --- | ---: | ---: |",
@@ -366,10 +509,25 @@ def write_markdown_report(payload: dict[str, Any], path: Path) -> None:
         f"| tail_mean_abs_depth_rate | {td3['rollout']['metrics']['tail_mean_abs_depth_rate']:.6f} | {ppo['rollout']['metrics']['tail_mean_abs_depth_rate']:.6f} |",
         f"| tail_mean_abs_pitch_deg | {td3['rollout']['metrics']['tail_mean_abs_pitch_deg']:.6f} | {ppo['rollout']['metrics']['tail_mean_abs_pitch_deg']:.6f} |",
         f"| tail_mean_abs_stern_deg | {td3['rollout']['metrics']['tail_mean_abs_stern_deg']:.6f} | {ppo['rollout']['metrics']['tail_mean_abs_stern_deg']:.6f} |",
+        f"| tail_hold_pass | {td3['rollout']['metrics']['tail_hold_pass']} | {ppo['rollout']['metrics']['tail_hold_pass']} |",
+        f"| post_hit_steps | {td3['rollout']['metrics']['post_hit_steps']} | {ppo['rollout']['metrics']['post_hit_steps']} |",
         f"| first_hit_step | {td3['rollout']['metrics']['first_hit_step']} | {ppo['rollout']['metrics']['first_hit_step']} |",
         f"| terminal_code | {td3['rollout']['metrics']['terminal_code']} | {ppo['rollout']['metrics']['terminal_code']} |",
+        f"| rollout_end_reason | {td3['rollout']['metrics']['rollout_end_reason']} | {ppo['rollout']['metrics']['rollout_end_reason']} |",
         "",
     ]
+    if payload["benchmark_contract"]["env_config_diff"]:
+        lines.extend(
+            [
+                "## Environment Differences",
+                "",
+                "| Key | TD3 | PPO |",
+                "| --- | --- | --- |",
+            ]
+        )
+        for row in payload["benchmark_contract"]["env_config_diff"]:
+            lines.append(f"| `{row['key']}` | `{row['td3']}` | `{row['ppo']}` |")
+        lines.append("")
     path.write_text("\n".join(lines), encoding="utf-8")
 
 
@@ -385,6 +543,19 @@ def main() -> None:
     ppo_run_dir = output_dir / "ppo_run"
     td3_rollout_dir = output_dir / "td3_policy_rollout_best"
 
+    preflight_env_override_diff = compare_override_maps(
+        shared_items=list(args.shared_set),
+        td3_items=list(args.td3_set),
+        ppo_items=list(args.ppo_set),
+    )
+    if preflight_env_override_diff and not bool(args.allow_unaligned_env):
+        details = ", ".join(row["key"] for row in preflight_env_override_diff[:8])
+        raise ValueError(
+            "TD3/PPO benchmark-critical env overrides differ. "
+            f"Use --shared_set for shared task/reward overrides, or pass --allow_unaligned_env. Keys: {details}"
+        )
+
+    shared_override_args = parse_override_items(list(args.shared_set))
     td3_command = [
         str(args.python_exe),
         str(TRAIN_GPU_ROOT / "scripts" / "train_depth_gpu.py"),
@@ -398,6 +569,7 @@ def main() -> None:
         str(int(args.rollout_steps)),
         "--save_model",
     ]
+    td3_command.extend(shared_override_args)
     td3_command.extend(parse_override_items(list(args.td3_set)))
 
     ppo_command = [
@@ -413,6 +585,7 @@ def main() -> None:
         str(int(args.rollout_steps)),
         "--save_model",
     ]
+    ppo_command.extend(shared_override_args)
     ppo_command.extend(parse_override_items(list(args.ppo_set)))
 
     run_command(td3_command, cwd=PACKAGE_PARENT, log_path=output_dir / "logs" / "td3_train.log")
@@ -426,18 +599,31 @@ def main() -> None:
         train_summary=td3_train_summary,
         rollout_dir=td3_rollout_dir,
         rollout_steps=int(args.rollout_steps),
+        selection_mode=str(args.selection_mode),
     )
     run_command(td3_rollout_command, cwd=PACKAGE_PARENT, log_path=output_dir / "logs" / "td3_rollout.log")
 
     td3_rollout_summary_path = td3_rollout_dir / "summary.json"
     td3_rollout_trajectory_path = td3_rollout_dir / "trajectory.csv"
-    ppo_rollout_summary_path, ppo_rollout_trajectory_path = preferred_rollout_artifact(ppo_train_summary, algo="ppo")
+    ppo_rollout_summary_path, ppo_rollout_trajectory_path, ppo_policy_source = preferred_rollout_artifact(
+        ppo_train_summary,
+        algo="ppo",
+        selection_mode=str(args.selection_mode),
+    )
 
     td3_rows = read_csv_rows(td3_rollout_trajectory_path)
     ppo_rows = read_csv_rows(ppo_rollout_trajectory_path)
 
     td3_env_config = dict(td3_train_summary.get("env_config", {}))
     ppo_env_config = dict(ppo_train_summary.get("env_config", {}))
+    env_config_diff = compare_env_configs(td3_env_config, ppo_env_config)
+    if env_config_diff and not bool(args.allow_unaligned_env):
+        details = ", ".join(row["key"] for row in env_config_diff[:8])
+        raise RuntimeError(
+            "TD3/PPO environment configs differ after training. "
+            f"Use --shared_set for shared task/reward overrides, or pass --allow_unaligned_env. Keys: {details}"
+        )
+    alignment_status = "unaligned" if env_config_diff or preflight_env_override_diff else "aligned"
     td3_target_depth = float(td3_env_config.get("fixed_target_depth") or 0.0)
     ppo_target_depth = float(ppo_env_config.get("fixed_target_depth") or 0.0)
 
@@ -447,6 +633,11 @@ def main() -> None:
         success_depth_threshold=float(td3_env_config.get("success_depth_threshold", 0.2) or 0.2),
         dt=float(td3_env_config.get("dt", 0.1) or 0.1),
         tail_window=int(args.tail_window),
+        rollout_steps_requested=int(args.rollout_steps),
+        success_pitch_limit_deg=float(td3_env_config.get("success_pitch_limit_deg", 0.0) or 0.0),
+        success_depth_rate_threshold=float(td3_env_config.get("success_depth_rate_threshold", 0.0) or 0.0),
+        success_q_limit_deg_s=float(td3_env_config.get("success_q_limit_deg_s", 0.0) or 0.0),
+        success_stern_limit_deg=float(td3_env_config.get("success_stern_limit_deg", 0.0) or 0.0),
     )
     ppo_metrics = compute_common_rollout_metrics(
         ppo_rows,
@@ -454,16 +645,42 @@ def main() -> None:
         success_depth_threshold=float(ppo_env_config.get("success_depth_threshold", 0.2) or 0.2),
         dt=float(ppo_env_config.get("dt", 0.1) or 0.1),
         tail_window=int(args.tail_window),
+        rollout_steps_requested=int(args.rollout_steps),
+        success_pitch_limit_deg=float(ppo_env_config.get("success_pitch_limit_deg", 0.0) or 0.0),
+        success_depth_rate_threshold=float(ppo_env_config.get("success_depth_rate_threshold", 0.0) or 0.0),
+        success_q_limit_deg_s=float(ppo_env_config.get("success_q_limit_deg_s", 0.0) or 0.0),
+        success_stern_limit_deg=float(ppo_env_config.get("success_stern_limit_deg", 0.0) or 0.0),
     )
 
     comparison = {
-        "comparison_version": 1,
+        "comparison_version": 2,
         "task_preset": str(args.task_preset),
+        "benchmark_contract": {
+            "benchmark_version": 2,
+            "alignment_status": alignment_status,
+            "allow_unaligned_env": bool(args.allow_unaligned_env),
+            "selection_mode": str(args.selection_mode),
+            "selection_mode_note": (
+                "final compares each trainer final policy. native_best compares trainer-native best policies and is not a common selector."
+            ),
+            "td3_policy_source": "td3_native_best" if str(args.selection_mode) == "native_best" else "final",
+            "ppo_policy_source": ppo_policy_source,
+            "preflight_env_override_diff": preflight_env_override_diff,
+            "env_config_diff": env_config_diff,
+            "metric_notes": {
+                "tail_mean_abs": "Last-window diagnostics over the final tail_window rollout rows, not strict steady-state proof.",
+                "tail_hold_pass": "Strict all-tail pass against depth, pitch, depth-rate, q-rate, and stern limits.",
+                "terminal_code_0": "No environment terminal code was observed; check rollout_end_reason for budget truncation.",
+            },
+        },
         "runtime": {
             "python_exe": str(args.python_exe),
             "rollout_steps": int(args.rollout_steps),
             "tail_window": int(args.tail_window),
             "output_dir": str(output_dir),
+            "shared_set": list(args.shared_set),
+            "td3_set": list(args.td3_set),
+            "ppo_set": list(args.ppo_set),
         },
         "shared_env_signature": {
             "td3": shared_env_signature(td3_env_config),
