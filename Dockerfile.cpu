@@ -1,0 +1,32 @@
+FROM python:3.11-slim-bookworm
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    MPLBACKEND=Agg \
+    PYTHONPATH=/workspace
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    bash \
+    ca-certificates \
+    libfreetype6 \
+    libglib2.0-0 \
+    libgomp1 \
+    libpng16-16 \
+    libsm6 \
+    libxext6 \
+    libxrender1 \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /workspace
+
+COPY requirements-headless.txt /tmp/requirements-headless.txt
+COPY train_gpu /workspace/train_gpu
+
+RUN python -m pip install --upgrade pip && \
+    python -m pip install --no-cache-dir \
+      --index-url https://download.pytorch.org/whl/cpu \
+      torch && \
+    python -m pip install --no-cache-dir -r /tmp/requirements-headless.txt
+
+CMD ["bash"]

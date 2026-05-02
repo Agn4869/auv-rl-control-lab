@@ -1,0 +1,16 @@
+**
+!README.md
+!Dockerfile.cpu
+!Dockerfile.gpu
+!requirements-headless.txt
+!train_gpu/
+!train_gpu/**
+train_gpu/**/__pycache__/
+train_gpu/**/*.pyc
+train_gpu/docs/
+train_gpu/scripts/eval_depth_gpu.py
+train_gpu/**/.pytest_cache/
+train_gpu/**/build/
+train_gpu/**/devel/
+train_gpu/**/logs/
+train_gpu/**/train_runs/
