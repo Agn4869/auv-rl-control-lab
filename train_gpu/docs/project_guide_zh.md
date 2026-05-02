@@ -88,7 +88,43 @@ C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\train_depth_gpu.py
 C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\rollout_depth_gpu.py --mode policy --device cuda --model_prefix train_gpu\runs\my_run\td3_depth_best_noearly --output_dir train_gpu\runs\my_run\policy_rollout
 ```
 
-### 4.5 Docker 路径
+### 4.5 PPO vs TD3 同指标对照
+
+现在已经有统一 benchmark 入口，可以直接在同一套任务 preset 下完成：
+
+- 自研 `TD3` 训练
+- `PPO baseline` 训练
+- TD3 best policy rollout
+- PPO best policy rollout
+- 同指标 `comparison.json` / `comparison.md` 汇总
+
+示例命令：
+
+```powershell
+C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\benchmark_td3_vs_ppo.py --task_preset stage1_reach_v1 --td3_runtime_preset p620_v1 --ppo_runtime_preset p620_v1 --rollout_steps 160 --output_dir train_gpu\runs\compare_stage1_p620_short_v1 --td3_set total_steps=16384 --td3_set eval_interval=4096 --td3_set start_timesteps=4096 --td3_set train_updates_per_step=8 --ppo_set total_steps=16384 --ppo_set eval_interval=4096
+```
+
+产物位置：
+
+- `train_gpu/runs/<compare_run>/comparison.json`
+- `train_gpu/runs/<compare_run>/comparison.md`
+- `train_gpu/runs/<compare_run>/logs/`
+
+当前这套对照已经统一抽取这些核心指标：
+
+- `total_steps`
+- `steps_per_second`
+- `final_depth`
+- `max_depth`
+- `peak_overshoot`
+- `tail_mean_abs_depth_error`
+- `tail_mean_abs_depth_rate`
+- `tail_mean_abs_pitch_deg`
+- `tail_mean_abs_stern_deg`
+- `first_hit_step`
+- `terminal_code`
+
+### 4.6 Docker 路径
 
 如果以后要做更稳定的复现，可以继续使用根目录现有的 Docker 文件：
 

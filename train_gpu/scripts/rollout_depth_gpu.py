@@ -78,9 +78,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--proximity_reward_mode", choices=("continuous_dual", "tiered"), default="continuous_dual")
     parser.add_argument("--success_depth_threshold", type=float, default=0.25)
     parser.add_argument("--success_pitch_limit_deg", type=float, default=18.0)
+    parser.add_argument("--success_depth_rate_threshold", type=float, default=0.05)
+    parser.add_argument("--success_q_limit_deg_s", type=float, default=3.0)
+    parser.add_argument("--success_stern_limit_deg", type=float, default=3.0)
     parser.add_argument("--success_hold_steps", type=int, default=6)
     parser.add_argument("--success_bonus", type=float, default=20.0)
     parser.add_argument("--reward_success_step_bonus", type=float, default=0.0)
+    parser.add_argument("--reward_hold_base", type=float, default=0.0)
+    parser.add_argument("--reward_hold_growth", type=float, default=0.0)
+    parser.add_argument("--reward_hold_max_steps", type=int, default=40)
+    parser.add_argument("--reward_hold_milestone1_steps", type=int, default=0)
+    parser.add_argument("--reward_hold_milestone1_bonus", type=float, default=0.0)
+    parser.add_argument("--reward_hold_milestone2_steps", type=int, default=0)
+    parser.add_argument("--reward_hold_milestone2_bonus", type=float, default=0.0)
+    parser.add_argument("--reward_hold_milestone3_steps", type=int, default=0)
+    parser.add_argument("--reward_hold_milestone3_bonus", type=float, default=0.0)
     parser.add_argument("--overshoot_margin", type=float, default=0.5)
     parser.add_argument("--failure_depth_margin", type=float, default=1.5)
     parser.add_argument("--reward_depth_coeff", type=float, default=1.6)
@@ -128,6 +140,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reward_near_target_elevator_scale", type=float, default=0.0)
     parser.add_argument("--near_target_stern_limit_band", type=float, default=0.0)
     parser.add_argument("--near_target_stern_limit_min_scale", type=float, default=1.0)
+    parser.add_argument("--reward_brake_zone", type=float, default=0.8)
+    parser.add_argument("--reward_brake_depth_rate_coeff", type=float, default=2.5)
+    parser.add_argument("--reward_brake_stern_coeff", type=float, default=0.02)
+    parser.add_argument("--reward_brake_wrong_sign_coeff", type=float, default=0.05)
+    parser.add_argument("--reward_brake_depth_rate_threshold", type=float, default=0.02)
     parser.add_argument("--output_dir", required=True)
     return parser.parse_args()
 
@@ -146,9 +163,21 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
         proximity_reward_mode=str(args.proximity_reward_mode),
         success_depth_threshold=float(args.success_depth_threshold),
         success_pitch_limit_deg=float(args.success_pitch_limit_deg),
+        success_depth_rate_threshold=float(args.success_depth_rate_threshold),
+        success_q_limit_deg_s=float(args.success_q_limit_deg_s),
+        success_stern_limit_deg=float(args.success_stern_limit_deg),
         success_hold_steps=int(args.success_hold_steps),
         success_bonus=float(args.success_bonus),
         reward_success_step_bonus=float(args.reward_success_step_bonus),
+        reward_hold_base=float(args.reward_hold_base),
+        reward_hold_growth=float(args.reward_hold_growth),
+        reward_hold_max_steps=int(args.reward_hold_max_steps),
+        reward_hold_milestone1_steps=int(args.reward_hold_milestone1_steps),
+        reward_hold_milestone1_bonus=float(args.reward_hold_milestone1_bonus),
+        reward_hold_milestone2_steps=int(args.reward_hold_milestone2_steps),
+        reward_hold_milestone2_bonus=float(args.reward_hold_milestone2_bonus),
+        reward_hold_milestone3_steps=int(args.reward_hold_milestone3_steps),
+        reward_hold_milestone3_bonus=float(args.reward_hold_milestone3_bonus),
         overshoot_margin=float(args.overshoot_margin),
         failure_depth_margin=float(args.failure_depth_margin),
         reward_depth_coeff=float(args.reward_depth_coeff),
@@ -196,6 +225,11 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
         reward_near_target_elevator_scale=float(args.reward_near_target_elevator_scale),
         near_target_stern_limit_band=float(args.near_target_stern_limit_band),
         near_target_stern_limit_min_scale=float(args.near_target_stern_limit_min_scale),
+        reward_brake_zone=float(args.reward_brake_zone),
+        reward_brake_depth_rate_coeff=float(args.reward_brake_depth_rate_coeff),
+        reward_brake_stern_coeff=float(args.reward_brake_stern_coeff),
+        reward_brake_wrong_sign_coeff=float(args.reward_brake_wrong_sign_coeff),
+        reward_brake_depth_rate_threshold=float(args.reward_brake_depth_rate_threshold),
     )
 
 
@@ -229,11 +263,12 @@ def run_episode(
             state=env_state(env),
         )
     ]
+    rows[0]["terminal_code"] = 0
 
     for step_idx in range(1, steps + 1):
         action = float(np.clip(action_fn(state, step_idx - 1), -1.0, 1.0))
         pre_step_depth = float(env.depth)
-        next_state, reward, done, _info = env.step(action)
+        next_state, reward, done, info = env.step(action)
         state = tensor_to_numpy(next_state)
         stern = float(
             stern_from_action(
@@ -257,6 +292,7 @@ def run_episode(
                 state=env_state(env),
             )
         )
+        rows[-1]["terminal_code"] = int(info.get("terminal_code", 0))
         if done:
             break
 
