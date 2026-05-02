@@ -24,7 +24,7 @@ try:
     import gymnasium as gym
     from gymnasium import spaces
     from stable_baselines3 import PPO
-    from stable_baselines3.common.callbacks import EvalCallback
+    from stable_baselines3.common.callbacks import BaseCallback, CallbackList, EvalCallback
     from stable_baselines3.common.vec_env import VecEnv
 except Exception as exc:  # pragma: no cover
     raise RuntimeError(
@@ -185,6 +185,117 @@ def set_seed(seed: int) -> None:
         torch.cuda.manual_seed_all(seed)
 
 
+def _row_float(row: dict[str, Any], key: str, default: float = 0.0) -> float:
+    value = row.get(key, default)
+    if value in ("", None):
+        return float(default)
+    return float(value)
+
+
+def _terminal_code(rows: list[dict[str, Any]]) -> int | None:
+    step_rows = [row for row in rows if int(float(row.get("step", 0))) > 0]
+    if not step_rows:
+        return None
+    value = step_rows[-1].get("terminal_code")
+    if value in ("", None):
+        return None
+    return int(float(value))
+
+
+def compute_control_metrics(
+    rows: list[dict[str, Any]],
+    *,
+    config: Any,
+    tail_window: int,
+    rollout_steps_requested: int,
+) -> dict[str, Any]:
+    step_rows = [row for row in rows if int(float(row.get("step", 0))) > 0]
+    if not step_rows:
+        return {}
+
+    target_depth = float(config.fixed_target_depth) if config.fixed_target_depth is not None else _row_float(rows[0], "aim_depth")
+    depth = np.asarray([_row_float(row, "depth") for row in step_rows], dtype=np.float64)
+    pitch_deg = np.asarray([_row_float(row, "pitch_deg") for row in step_rows], dtype=np.float64)
+    q_deg_s = np.asarray([_row_float(row, "q_deg_s") for row in step_rows], dtype=np.float64)
+    stern_deg = np.asarray([_row_float(row, "stern_deg") for row in step_rows], dtype=np.float64)
+    actions = np.asarray([_row_float(row, "action") for row in step_rows], dtype=np.float64)
+    depth_errors = np.abs(depth - target_depth)
+
+    initial_depth = _row_float(rows[0], "depth", float(depth[0]))
+    previous_depth = np.concatenate(([initial_depth], depth[:-1]))
+    depth_rate = (depth - previous_depth) / max(float(config.dt), 1e-6)
+
+    success_depth_threshold = float(config.success_depth_threshold)
+    band_min = target_depth - success_depth_threshold
+    band_max = target_depth + success_depth_threshold
+    in_band = (depth >= band_min) & (depth <= band_max)
+    success_mask = (
+        in_band
+        & (np.abs(pitch_deg) <= float(config.success_pitch_limit_deg))
+        & (np.abs(depth_rate) <= float(config.success_depth_rate_threshold))
+        & (np.abs(q_deg_s) <= float(config.success_q_limit_deg_s))
+        & (np.abs(stern_deg) <= float(config.success_stern_limit_deg))
+    )
+
+    effective_tail_window = max(min(int(tail_window), len(step_rows)), 1)
+    tail_slice = slice(len(step_rows) - effective_tail_window, len(step_rows))
+    tail_success_mask = success_mask[tail_slice]
+    first_hit_indices = np.nonzero(depth >= target_depth)[0]
+    terminal_code = _terminal_code(step_rows)
+    if terminal_code and terminal_code > 0:
+        rollout_end_reason = "environment_terminal"
+    elif len(step_rows) >= int(rollout_steps_requested):
+        rollout_end_reason = "truncated_by_rollout_budget"
+    else:
+        rollout_end_reason = "stopped_before_budget_without_terminal_code"
+
+    return {
+        "steps": int(len(step_rows)),
+        "final_depth": float(depth[-1]),
+        "min_depth": float(depth.min()),
+        "max_depth": float(depth.max()),
+        "peak_overshoot": float(max(float(depth.max() - target_depth), 0.0)),
+        "tail_window": int(effective_tail_window),
+        "tail_mean_abs_depth_error": float(np.mean(depth_errors[tail_slice])),
+        "tail_mean_abs_depth_rate": float(np.mean(np.abs(depth_rate[tail_slice]))),
+        "tail_mean_abs_pitch_deg": float(np.mean(np.abs(pitch_deg[tail_slice]))),
+        "tail_mean_abs_q_deg_s": float(np.mean(np.abs(q_deg_s[tail_slice]))),
+        "tail_mean_abs_stern_deg": float(np.mean(np.abs(stern_deg[tail_slice]))),
+        "tail_success_constraint_steps": int(tail_success_mask.sum()),
+        "tail_success_constraint_ratio": float(tail_success_mask.sum() / max(effective_tail_window, 1)),
+        "tail_hold_pass": bool(tail_success_mask.size > 0 and bool(np.all(tail_success_mask))),
+        "first_hit_step": int(first_hit_indices[0] + 1) if first_hit_indices.size else -1,
+        "first_success_like_step": int(np.nonzero(success_mask)[0][0] + 1) if np.any(success_mask) else -1,
+        "final_depth_in_band": bool(band_min <= float(depth[-1]) <= band_max),
+        "action_mean": float(actions.mean()) if actions.size else 0.0,
+        "action_std": float(actions.std()) if actions.size else 0.0,
+        "action_min": float(actions.min()) if actions.size else 0.0,
+        "action_max": float(actions.max()) if actions.size else 0.0,
+        "terminal_code": terminal_code,
+        "rollout_end_reason": rollout_end_reason,
+    }
+
+
+def score_control_metrics(metrics: dict[str, Any]) -> float:
+    if not metrics:
+        return float("-inf")
+    terminal_code = int(metrics.get("terminal_code") or 0)
+    score = 0.0
+    if terminal_code == 1:
+        score += 100_000.0
+    elif terminal_code > 1:
+        score -= 100_000.0
+    if bool(metrics.get("tail_hold_pass", False)):
+        score += 1_000_000.0
+    score -= 10_000.0 * float(metrics.get("peak_overshoot") or 0.0)
+    score -= 1_000.0 * float(metrics.get("tail_mean_abs_depth_error") or 0.0)
+    score -= 500.0 * float(metrics.get("tail_mean_abs_depth_rate") or 0.0)
+    score -= 20.0 * float(metrics.get("tail_mean_abs_pitch_deg") or 0.0)
+    score -= 20.0 * float(metrics.get("tail_mean_abs_q_deg_s") or 0.0)
+    score -= 50.0 * float(metrics.get("tail_mean_abs_stern_deg") or 0.0)
+    return float(score)
+
+
 class SB3DepthVecEnv(VecEnv):
     def __init__(self, num_envs: int, *, device: str, config: Any) -> None:
         self.inner = DepthVectorEnv(num_envs=num_envs, config=config, device=device)
@@ -270,6 +381,61 @@ class SB3DepthVecEnv(VecEnv):
         return [False for _ in indices]
 
 
+class ControlMetricCheckpointCallback(BaseCallback):
+    def __init__(
+        self,
+        *,
+        config: Any,
+        device: str,
+        output_dir: Path,
+        eval_freq: int,
+        rollout_steps: int,
+        tail_window: int,
+    ) -> None:
+        super().__init__(verbose=0)
+        self.config = config
+        self.device = device
+        self.output_dir = output_dir
+        self.eval_freq = max(int(eval_freq), 1)
+        self.rollout_steps = max(int(rollout_steps), 1)
+        self.tail_window = max(int(tail_window), 1)
+        self.best_score = float("-inf")
+        self.best_metrics: dict[str, Any] = {}
+        self.best_model_path = self.output_dir / "metric_best_model"
+        self.best_summary_path = self.output_dir / "metric_best_summary.json"
+        self._last_eval_step = 0
+
+    def _on_step(self) -> bool:
+        if self.num_timesteps - self._last_eval_step < self.eval_freq:
+            return True
+        self._last_eval_step = int(self.num_timesteps)
+        rollout = rollout_sb3_policy(
+            model=self.model,
+            config=self.config,
+            device=self.device,
+            output_dir=self.output_dir / "metric_eval" / f"step_{self.num_timesteps}",
+            max_steps=self.rollout_steps,
+            label=f"metric_eval_step_{self.num_timesteps}",
+        )
+        metrics = dict(rollout.get("control_metrics", {}))
+        metrics["global_steps"] = int(self.num_timesteps)
+        metrics["control_score"] = score_control_metrics(metrics)
+        if float(metrics["control_score"]) > self.best_score:
+            self.best_score = float(metrics["control_score"])
+            self.best_metrics = metrics
+            self.model.save(str(self.best_model_path))
+            write_json(
+                self.best_summary_path,
+                {
+                    "best_model_path": str(self.best_model_path) + ".zip",
+                    "control_metrics": self.best_metrics,
+                    "rollout_summary_path": str(rollout["summary_path"]),
+                    "rollout_trajectory_path": str(rollout["trajectory_path"]),
+                },
+            )
+        return True
+
+
 def rollout_sb3_policy(
     *,
     model: PPO,
@@ -329,11 +495,18 @@ def rollout_sb3_policy(
     summary_path = output_dir / "summary.json"
     write_csv(trajectory_path, rows)
     episode_summary = summarize_episode_rows(rows)
+    control_metrics = compute_control_metrics(
+        rows,
+        config=config,
+        tail_window=min(80, max_steps),
+        rollout_steps_requested=max_steps,
+    )
     summary = {
         "device": device,
         "fixed_aim_depth": float(config.fixed_target_depth) if config.fixed_target_depth is not None else None,
         "mode": "policy",
         "steps_requested": max_steps,
+        "control_metrics": control_metrics,
         "episodes": {
             label: episode_summary,
         },
@@ -343,6 +516,7 @@ def rollout_sb3_policy(
         "trajectory_path": str(trajectory_path),
         "summary_path": str(summary_path),
         "summary": summary,
+        "control_metrics": control_metrics,
     }
 
 
@@ -378,7 +552,7 @@ def main() -> None:
         policy_kwargs={"net_arch": dict(pi=[256, 256], vf=[256, 256])},
     )
 
-    callback = None
+    callbacks = []
     eval_callback = None
     if eval_interval > 0:
         eval_env = SB3DepthVecEnv(num_envs=1, device=str(args.device), config=config)
@@ -391,7 +565,18 @@ def main() -> None:
             render=False,
             n_eval_episodes=1,
         )
-        callback = eval_callback
+        callbacks.append(eval_callback)
+        callbacks.append(
+            ControlMetricCheckpointCallback(
+                config=config,
+                device=str(args.device),
+                output_dir=output_dir,
+                eval_freq=max(eval_interval // max(int(args.num_envs), 1), 1),
+                rollout_steps=rollout_steps,
+                tail_window=min(80, rollout_steps),
+            )
+        )
+    callback = CallbackList(callbacks) if callbacks else None
 
     start_time = time.perf_counter()
     model.learn(total_timesteps=int(args.total_steps), callback=callback, progress_bar=False)
@@ -431,6 +616,8 @@ def main() -> None:
         "output_dir": str(output_dir),
         "final_model_path": str(final_model_prefix) if bool(args.save_model) else "",
         "best_model_path": str(best_model_path) if best_model_path.exists() else "",
+        "metric_best_model_path": str(output_dir / "metric_best_model.zip") if (output_dir / "metric_best_model.zip").exists() else "",
+        "metric_best_summary_path": str(output_dir / "metric_best_summary.json") if (output_dir / "metric_best_summary.json").exists() else "",
         "final_rollout_summary_path": str(final_rollout["summary_path"]),
         "best_rollout_summary_path": str(best_rollout.get("summary_path", "")),
     }
@@ -442,6 +629,8 @@ def main() -> None:
             "train_summary_json": str(output_dir / "train_summary.json"),
             "final_model_path": str(final_model_prefix) if bool(args.save_model) else "",
             "best_model_path": str(best_model_path) if best_model_path.exists() else "",
+            "metric_best_model_path": str(output_dir / "metric_best_model.zip") if (output_dir / "metric_best_model.zip").exists() else "",
+            "metric_best_summary_path": str(output_dir / "metric_best_summary.json") if (output_dir / "metric_best_summary.json").exists() else "",
             "final_rollout_summary_path": str(final_rollout["summary_path"]),
             "final_rollout_trajectory_path": str(final_rollout["trajectory_path"]),
             "best_rollout_summary_path": str(best_rollout.get("summary_path", "")),

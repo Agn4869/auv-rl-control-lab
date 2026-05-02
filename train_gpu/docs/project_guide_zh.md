@@ -509,4 +509,14 @@ C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\benchmark_td3_vs_p
 7. 动作空间改造方案先保留在设计层，不立即动实现
 8. 最后再考虑 Gazebo 对齐与更复杂任务扩展
 
+### 12.1 当前 stern_rate 实验结论
+
+截至 `experiment/stern-rate-action`：
+
+- `stern_rate` 动作空间已经落地，实际舵角应统一看 `info["stern"]` / `stern_deg`。
+- 单阶段从 `0m` 直接训到 `3m` 仍会过冲；TD3 更猛，PPO 更温和但也会晚过冲。
+- near-target 第二阶段已经出现成功信号：`compare_stage2_near_target_reset_v1` 中 PPO 达到 `terminal_code=1`、`tail_hold_pass=true`、`peak_overshoot=0`。
+- 这说明项目不是“完全训不出来”，而是需要两阶段 curriculum：先学接近，再学进场刹车和 hold。
+- 下一步最重要的基建不是继续堆步数，而是给 PPO/TD3 都加按真实控制指标选 checkpoint 的机制，避免 reward-best 选出会过冲的模型。
+
 如果后面继续推进，本文件应该作为主项目说明文档持续更新，而不是重新开一堆新的说明文件。
