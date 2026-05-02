@@ -44,15 +44,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     preset_parser.add_argument("--runtime_preset", default="")
     preset_parser.add_argument("--list_presets", action="store_true")
     preset_args, _ = preset_parser.parse_known_args(argv)
+    preset_defaults = merged_preset_defaults(
+        task_preset=str(preset_args.task_preset),
+        runtime_preset=str(preset_args.runtime_preset),
+        algo="ppo",
+    )
 
     parser = argparse.ArgumentParser()
-    parser.set_defaults(
-        **merged_preset_defaults(
-            task_preset=str(preset_args.task_preset),
-            runtime_preset=str(preset_args.runtime_preset),
-            algo="ppo",
-        )
-    )
     parser.add_argument("--task_preset", default=str(preset_args.task_preset))
     parser.add_argument("--runtime_preset", default=str(preset_args.runtime_preset))
     parser.add_argument("--list_presets", action="store_true")
@@ -158,6 +156,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--reward_brake_wrong_sign_coeff", type=float, default=0.05)
     parser.add_argument("--reward_brake_depth_rate_threshold", type=float, default=0.02)
 
+    parser.set_defaults(**preset_defaults)
     args = parser.parse_args(argv)
     if bool(args.list_presets):
         print(format_available_presets())
@@ -176,6 +175,7 @@ def set_seed(seed: int) -> None:
 class SB3DepthVecEnv(VecEnv):
     def __init__(self, num_envs: int, *, device: str, config: Any) -> None:
         self.inner = DepthVectorEnv(num_envs=num_envs, config=config, device=device)
+        self.render_mode = None
         observation_space = spaces.Box(
             low=-np.inf,
             high=np.inf,
@@ -282,6 +282,7 @@ def rollout_sb3_policy(
             "depth": float(initial_state[2]),
             "pitch_deg": float(initial_state[4] * 180.0 / np.pi),
             "q_deg_s": float(initial_state[10] * 180.0 / np.pi),
+            "terminal_code": 0,
         }
     )
     done = False

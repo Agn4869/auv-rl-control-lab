@@ -250,6 +250,7 @@ def stern_from_action(
     current_depth: Optional[torch.Tensor] = None,
     target_depth: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
+    action = torch.as_tensor(action, dtype=torch.float32).reshape(-1)
     action = action.clamp(-1.0, 1.0)
     stern_limit = torch.full_like(action, float(config.elevator_limit_rad))
     band = max(float(config.near_target_stern_limit_band), 0.0)

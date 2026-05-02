@@ -47,15 +47,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     preset_parser.add_argument("--runtime_preset", default="")
     preset_parser.add_argument("--list_presets", action="store_true")
     preset_args, _ = preset_parser.parse_known_args(argv)
+    preset_defaults = merged_preset_defaults(
+        task_preset=str(preset_args.task_preset),
+        runtime_preset=str(preset_args.runtime_preset),
+        algo="td3",
+    )
 
     parser = argparse.ArgumentParser()
-    parser.set_defaults(
-        **merged_preset_defaults(
-            task_preset=str(preset_args.task_preset),
-            runtime_preset=str(preset_args.runtime_preset),
-            algo="td3",
-        )
-    )
     parser.add_argument("--task_preset", default=str(preset_args.task_preset))
     parser.add_argument("--runtime_preset", default=str(preset_args.runtime_preset))
     parser.add_argument("--list_presets", action="store_true")
@@ -244,6 +242,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--bad_progress_threshold", type=float, default=0.005)
     parser.add_argument("--bad_recovery_noise", type=float, default=0.04)
     parser.add_argument("--bad_recovery_lambda", type=float, default=0.5)
+    parser.set_defaults(**preset_defaults)
     args = parser.parse_args(argv)
     if bool(args.list_presets):
         print(format_available_presets())
