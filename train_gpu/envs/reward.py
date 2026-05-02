@@ -116,6 +116,9 @@ def compute_depth_reward(
     prev_abs_depth_error: torch.Tensor,
     success_counter: torch.Tensor,
     config: DepthEnvConfig,
+    *,
+    stern: torch.Tensor | None = None,
+    prev_stern: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     state, squeeze = _batched_state(state)
     batch = state.shape[0]
@@ -133,13 +136,27 @@ def compute_depth_reward(
     pitch_deg = state[:, IDX_PITCH] * R2D
     q_deg_s = state[:, IDX_Q] * R2D
     depth_rate = -state[:, IDX_U] * torch.sin(state[:, IDX_PITCH]) + state[:, IDX_W] * torch.cos(state[:, IDX_PITCH])
-    stern = stern_from_action(action, config, current_depth=state[:, IDX_DEPTH], target_depth=target_depth)
-    prev_stern = stern_from_action(
-        prev_action,
-        config,
-        current_depth=state[:, IDX_DEPTH],
-        target_depth=target_depth,
-    )
+    if str(config.action_mode) == "stern_rate" and (stern is None or prev_stern is None):
+        raise ValueError("stern_rate rewards require explicit stern and prev_stern")
+    if stern is None:
+        stern = stern_from_action(
+            action,
+            config,
+            current_depth=state[:, IDX_DEPTH],
+            target_depth=target_depth,
+            prev_stern=prev_stern,
+        )
+    else:
+        stern = _coerce_vector(stern, batch, state)
+    if prev_stern is None:
+        prev_stern = stern_from_action(
+            prev_action,
+            config,
+            current_depth=state[:, IDX_DEPTH],
+            target_depth=target_depth,
+        )
+    else:
+        prev_stern = _coerce_vector(prev_stern, batch, state)
     elevator_deg = stern * R2D
     elevator_delta_deg = (stern - prev_stern) * R2D
     overshoot = torch.clamp(state[:, IDX_DEPTH] - (target_depth + float(config.overshoot_margin)), min=0.0)

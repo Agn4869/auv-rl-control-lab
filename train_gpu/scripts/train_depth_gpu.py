@@ -67,6 +67,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max_target_depth", type=float, default=20.0)
     parser.add_argument("--random_rudder", type=int, default=0)
     parser.add_argument("--prop", type=float, default=2.4)
+    parser.add_argument("--action_mode", choices=("stern_direct", "stern_rate"), default="stern_direct")
+    parser.add_argument("--stern_rate_limit_deg_s", type=float, default=10.0)
     parser.add_argument("--reset_initial_depth", type=float, default=0.0)
     parser.add_argument("--reset_initial_depth_jitter", type=float, default=0.0)
     parser.add_argument("--reset_initial_u", type=float, default=0.0)
@@ -310,16 +312,20 @@ def evaluate_policy_noearly(
         current_depth_error = float(info.get("depth_error", abs(current_depth - target_depth)))
         current_reward_progress = float(info.get("reward_progress", 0.0))
         current_depth_rate = (current_depth - depths[-1]) / max(float(env.config.dt), 1e-6)
-        current_stern_deg = float(
-            stern_from_action(
-                torch.tensor([action_scalar], device=env.device, dtype=env.dtype),
-                env.config,
-                current_depth=torch.tensor([depths[-1]], device=env.device, dtype=env.dtype),
-                target_depth=torch.tensor([target_depth], device=env.device, dtype=env.dtype),
-            )[0].item()
-            * 180.0
-            / np.pi
-        )
+        stern_value = info.get("stern")
+        if stern_value is None:
+            current_stern_deg = float(
+                stern_from_action(
+                    torch.tensor([action_scalar], device=env.device, dtype=env.dtype),
+                    env.config,
+                    current_depth=torch.tensor([depths[-1]], device=env.device, dtype=env.dtype),
+                    target_depth=torch.tensor([target_depth], device=env.device, dtype=env.dtype),
+                )[0].item()
+                * 180.0
+                / np.pi
+            )
+        else:
+            current_stern_deg = float(stern_value * 180.0 / np.pi)
         rewards.append(float(reward))
         depths.append(current_depth)
         pitch_deg.append(current_pitch_deg)
@@ -516,6 +522,8 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
         min_target_depth=float(args.min_target_depth),
         max_target_depth=float(args.max_target_depth),
         random_rudder=bool(args.random_rudder),
+        action_mode=str(args.action_mode),
+        stern_rate_limit_deg_s=float(args.stern_rate_limit_deg_s),
         max_steps=int(args.max_steps),
         reset_initial_depth=float(args.reset_initial_depth),
         reset_initial_depth_jitter=float(args.reset_initial_depth_jitter),
@@ -815,6 +823,7 @@ def main() -> None:
         initial_state: np.ndarray,
         target_depth: float,
         last_action: np.ndarray,
+        last_stern_rad: float | None,
         steps_limit: int,
         noise_scale: float,
         trigger_label: str,
@@ -845,16 +854,20 @@ def main() -> None:
         tail_final_pitch_deg = float(initial_state[4] * 180.0 / np.pi)
         tail_final_q_deg_s = float(initial_state[10] * 180.0 / np.pi)
         tail_final_depth_rate = 0.0
-        tail_final_stern_deg = float(
-            stern_from_action(
-                torch.tensor(np.asarray(last_action, dtype=np.float32).reshape(-1), device=env.device, dtype=env.dtype),
-                config,
-                current_depth=torch.tensor([tail_prev_depth], device=env.device, dtype=env.dtype),
-                target_depth=torch.tensor([target_depth], device=env.device, dtype=env.dtype),
-            )[0].item()
-            * 180.0
-            / np.pi
-        )
+        if last_stern_rad is not None:
+            hold_tail_env.prev_stern[0] = float(last_stern_rad)
+            tail_final_stern_deg = float(last_stern_rad * 180.0 / np.pi)
+        else:
+            tail_final_stern_deg = float(
+                stern_from_action(
+                    torch.tensor(np.asarray(last_action, dtype=np.float32).reshape(-1), device=env.device, dtype=env.dtype),
+                    config,
+                    current_depth=torch.tensor([tail_prev_depth], device=env.device, dtype=env.dtype),
+                    target_depth=torch.tensor([target_depth], device=env.device, dtype=env.dtype),
+                )[0].item()
+                * 180.0
+                / np.pi
+            )
 
         for _ in range(steps_limit):
             if global_steps < args.start_timesteps:
@@ -889,16 +902,20 @@ def main() -> None:
             tail_final_pitch_deg = float(hold_tail_env.state[0, 4].detach().cpu().item() * 180.0 / np.pi)
             tail_final_q_deg_s = float(hold_tail_env.state[0, 10].detach().cpu().item() * 180.0 / np.pi)
             tail_final_depth_rate = (tail_depth - tail_prev_depth) / max(float(config.dt), 1e-6)
-            tail_final_stern_deg = float(
-                stern_from_action(
-                    tail_action.reshape(-1),
-                    config,
-                    current_depth=torch.tensor([tail_prev_depth], device=env.device, dtype=env.dtype),
-                    target_depth=torch.tensor([target_depth], device=env.device, dtype=env.dtype),
-                )[0].detach().cpu().item()
-                * 180.0
-                / np.pi
-            )
+            tail_stern_tensor = tail_info.get("stern")
+            if tail_stern_tensor is None:
+                tail_final_stern_deg = float(
+                    stern_from_action(
+                        tail_action.reshape(-1),
+                        config,
+                        current_depth=torch.tensor([tail_prev_depth], device=env.device, dtype=env.dtype),
+                        target_depth=torch.tensor([target_depth], device=env.device, dtype=env.dtype),
+                    )[0].detach().cpu().item()
+                    * 180.0
+                    / np.pi
+                )
+            else:
+                tail_final_stern_deg = float(tail_stern_tensor[0].detach().cpu().item() * 180.0 / np.pi)
             tail_prev_depth = tail_depth
             accumulate_episode_step(
                 env_index,
@@ -1654,6 +1671,7 @@ def main() -> None:
         reward_progress_np = info["reward_progress"].detach().cpu().numpy().reshape(-1)
         reward_success_bonus_np = info["reward_success_bonus"].detach().cpu().numpy().reshape(-1)
         in_success_band_np = info["in_success_band"].detach().cpu().numpy().astype(bool).reshape(-1)
+        stern_np = info["stern"].detach().cpu().numpy().reshape(-1) if "stern" in info else None
         terminal_code_np = info["terminal_code"].detach().cpu().numpy().reshape(-1)
 
         for env_index, is_active in enumerate(active_mask):
@@ -1694,6 +1712,7 @@ def main() -> None:
                     initial_state=env.state[env_index].detach().cpu().numpy().copy(),
                     target_depth=float(target_depth_np[env_index]),
                     last_action=action_np[env_index].copy(),
+                    last_stern_rad=float(stern_np[env_index]) if stern_np is not None else None,
                     steps_limit=pre_success_tail_steps,
                     noise_scale=pre_success_tail_noise,
                     trigger_label="pre_success",
@@ -1727,6 +1746,7 @@ def main() -> None:
                     initial_state=env.state[env_index].detach().cpu().numpy().copy(),
                     target_depth=float(target_depth_np[env_index]),
                     last_action=action_np[env_index].copy(),
+                    last_stern_rad=float(stern_np[env_index]) if stern_np is not None else None,
                     steps_limit=hold_tail_steps,
                     noise_scale=hold_tail_noise,
                     trigger_label="success",

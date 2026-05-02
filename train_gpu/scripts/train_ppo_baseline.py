@@ -79,6 +79,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max_target_depth", type=float, default=20.0)
     parser.add_argument("--random_rudder", type=int, default=0)
     parser.add_argument("--prop", type=float, default=2.4)
+    parser.add_argument("--action_mode", choices=("stern_direct", "stern_rate"), default="stern_direct")
+    parser.add_argument("--stern_rate_limit_deg_s", type=float, default=10.0)
     parser.add_argument("--max_steps", type=int, default=320)
     parser.add_argument("--reset_initial_depth", type=float, default=0.0)
     parser.add_argument("--reset_initial_depth_jitter", type=float, default=0.0)
@@ -290,14 +292,9 @@ def rollout_sb3_policy(
     while not done and step < max_steps:
         action, _ = model.predict(np.asarray(obs.detach().cpu().numpy(), dtype=np.float32), deterministic=True)
         action_value = float(np.asarray(action).reshape(-1)[0])
-        stern = stern_from_action(
-            np.asarray([action_value], dtype=np.float32),
-            config,
-            current_depth=np.asarray([env.depth], dtype=np.float32),
-            target_depth=np.asarray([env.aim_depth], dtype=np.float32),
-        )
         next_obs, reward, done, info = env.step(np.asarray([action_value], dtype=np.float32))
         state = env.state.detach().cpu().numpy()
+        stern = float(info.get("stern", 0.0))
         step += 1
         rows.append(
             {
@@ -307,7 +304,7 @@ def rollout_sb3_policy(
                 "action": action_value,
                 "reward": float(reward),
                 "aim_depth": env.aim_depth,
-                "stern_deg": float(np.asarray(stern).reshape(-1)[0] * 180.0 / np.pi),
+                "stern_deg": float(stern * 180.0 / np.pi),
                 "depth": float(state[2]),
                 "pitch_deg": float(state[4] * 180.0 / np.pi),
                 "q_deg_s": float(state[10] * 180.0 / np.pi),

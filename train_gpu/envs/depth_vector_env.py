@@ -42,6 +42,7 @@ class DepthVectorEnv:
         self.dtype = self.config.torch_dtype
         self.state = zeros_state(self.num_envs, self.device, self.dtype)
         self.prev_action = torch.zeros((self.num_envs, 1), device=self.device, dtype=self.dtype)
+        self.prev_stern = torch.zeros((self.num_envs,), device=self.device, dtype=self.dtype)
         self.target_depth = sample_target_depth(self.num_envs, self.config, self.device, self.dtype)
         self.prev_abs_depth_error = torch.abs(self.state[:, IDX_DEPTH] - self.target_depth)
         self.success_counter = torch.zeros((self.num_envs,), device=self.device, dtype=torch.long)
@@ -146,6 +147,7 @@ class DepthVectorEnv:
         else:
             self.state[mask] = self._coerce_initial_states(initial_states, mask, count)
         self.prev_action[mask] = 0.0
+        self.prev_stern[mask] = 0.0
         self.steps[mask] = 0
         self.success_counter[mask] = 0
         self.timeout[mask] = False
@@ -173,8 +175,10 @@ class DepthVectorEnv:
                 self.config,
                 current_depth=self.state[:, IDX_DEPTH],
                 target_depth=self.target_depth,
+                prev_stern=self.prev_stern,
             )
             active_mask = active.nonzero(as_tuple=False).squeeze(-1)
+            prev_stern_before_step = self.prev_stern.clone()
             self.state[active_mask] = armsauv_dynamic_six_dof_torch(
                 self.state[active_mask],
                 prop=prop[active_mask],
@@ -182,7 +186,11 @@ class DepthVectorEnv:
                 rudder=rudder[active_mask],
                 dt=self.config.dt,
             )
+            self.prev_stern[active_mask] = stern[active_mask]
             self.steps[active_mask] = self.steps[active_mask] + 1
+        else:
+            stern = self.prev_stern.clone()
+            prev_stern_before_step = self.prev_stern.clone()
 
         reward, components = compute_depth_reward(
             self.state,
@@ -192,6 +200,8 @@ class DepthVectorEnv:
             self.prev_abs_depth_error,
             self.success_counter,
             self.config,
+            stern=stern,
+            prev_stern=prev_stern_before_step,
         )
         reward = torch.where(already_done, torch.zeros_like(reward), reward)
         self.prev_abs_depth_error = components["depth_error"].clone()
@@ -217,6 +227,7 @@ class DepthVectorEnv:
         info = components
         info["target_depth"] = self.target_depth.clone()
         info["depth"] = self.state[:, IDX_DEPTH].clone()
+        info["stern"] = self.prev_stern.clone()
         info["steps"] = self.steps.clone()
         info["success_hold"] = self.success.clone()
         info["depth_limit"] = self.depth_limit.clone()

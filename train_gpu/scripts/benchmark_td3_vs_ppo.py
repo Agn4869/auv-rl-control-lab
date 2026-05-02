@@ -25,6 +25,8 @@ from train_gpu.scripts import write_json  # noqa: E402
 
 ROLLOUT_ENV_KEYS = (
     "prop",
+    "action_mode",
+    "stern_rate_limit_deg_s",
     "fixed_target_depth",
     "random_rudder",
     "max_steps",

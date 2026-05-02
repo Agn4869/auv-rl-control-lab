@@ -65,6 +65,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--steps", type=int, default=120)
     parser.add_argument("--fixed_aim_depth", type=float, default=8.0)
     parser.add_argument("--prop", type=float, default=2.4)
+    parser.add_argument("--action_mode", choices=("stern_direct", "stern_rate"), default="stern_direct")
+    parser.add_argument("--stern_rate_limit_deg_s", type=float, default=10.0)
     parser.add_argument("--random_rudder", type=int, default=0)
     parser.add_argument("--reset_initial_depth", type=float, default=0.0)
     parser.add_argument("--reset_initial_depth_jitter", type=float, default=0.0)
@@ -152,6 +154,8 @@ def parse_args() -> argparse.Namespace:
 def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
     return DepthEnvConfig(
         prop=float(args.prop),
+        action_mode=str(args.action_mode),
+        stern_rate_limit_deg_s=float(args.stern_rate_limit_deg_s),
         fixed_target_depth=float(args.fixed_aim_depth),
         max_steps=int(args.max_steps),
         random_rudder=bool(args.random_rudder),
@@ -270,14 +274,7 @@ def run_episode(
         pre_step_depth = float(env.depth)
         next_state, reward, done, info = env.step(action)
         state = tensor_to_numpy(next_state)
-        stern = float(
-            stern_from_action(
-                torch.tensor([action], device=env.device, dtype=env.dtype),
-                env.config,
-                current_depth=torch.tensor([pre_step_depth], device=env.device, dtype=env.dtype),
-                target_depth=torch.tensor([float(env.aim_depth)], device=env.device, dtype=env.dtype),
-            )[0].item()
-        )
+        stern = float(info.get("stern", 0.0))
         rows.append(
             row_with_state(
                 episode=label,

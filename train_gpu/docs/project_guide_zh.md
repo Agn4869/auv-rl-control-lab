@@ -132,6 +132,8 @@ C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\benchmark_td3_vs_p
 - 如果分别使用 `--td3_set` 和 `--ppo_set` 修改 reward / env / termination 字段，脚本会默认拒绝运行；确实要做非公平诊断时，需要显式加 `--allow_unaligned_env`，产物会标记为 `alignment_status=unaligned`。
 - `tail_mean_abs_*` 只是 rollout 最后窗口诊断，不等价于严格稳态指标；判断保持能力时优先看 `tail_hold_pass`、`post_hit_*` 和 `rollout_end_reason`。
 - `terminal_code=0` 不一定代表成功，短 rollout 中经常只是 `rollout_end_reason=truncated_by_rollout_budget`。
+- 默认动作模式是 `stern_direct`；如果要做 `stern_rate` clean benchmark，应通过 `--shared_set action_mode=stern_rate` 与 `--shared_set stern_rate_limit_deg_s=10` 让 TD3 / PPO 共用同一动作语义。
+- `stern_rate` 是 stateful 动作模式：策略输出表示“本步 stern 增量请求”，实际进入动力学、reward、eval 与 `trajectory.csv` 的舵角应统一以 `info["stern"]`（落盘后通常是 `stern_deg`）为准，而不是原始 `action`。
 
 ### 4.6 Docker 路径
 
@@ -154,15 +156,16 @@ C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\benchmark_td3_vs_p
   - 深度误差
   - pitch
   - 各方向速度 / 角速度
-- 动作目前是单一归一化舵量：
+- 动作目前是单一归一化控制输入：
   - `action in [-1, 1]`
-  - 经过映射后变成 stern command
+  - 默认 `action_mode=stern_direct`，`action` 直接映射为 stern command
+  - `stern_rate` 实验中，`action` 表示本步 stern 增量请求；实际 stern 会结合上一时刻舵角按 `stern_rate_limit_deg_s` 累积并裁剪，因此它是 stateful 的
 
 当前主线中：
 
 - `prop` 默认为固定值
 - `rudder` 默认为 0 或可选扰动
-- 真正学习的主控制量是 `stern`
+- 真正进入动力学、reward、eval 与轨迹统计的主控制量是实际 `stern`，统一从 `info["stern"]` 读取
 
 ### 5.2 强化学习算法
 
@@ -405,6 +408,19 @@ C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\benchmark_td3_vs_p
   - PPO baseline
   - TD3 / PPO 同任务对比
   这三件事做扎实
+
+补充：`stern_rate` 实验已经明确 clean benchmark contract，但这只是实验约定，不代表目标指标已经达成：
+
+```powershell
+C:\Users\WangHR\.conda\envs\rein\python.exe train_gpu\scripts\benchmark_td3_vs_ppo.py --task_preset stage1_reach_v1 --td3_runtime_preset p620_v1 --ppo_runtime_preset p620_v1 --rollout_steps 160 --output_dir train_gpu\runs\compare_stage1_p620_stern_rate_clean_v1 --shared_set action_mode=stern_rate --shared_set stern_rate_limit_deg_s=10 --td3_set total_steps=16384 --td3_set eval_interval=4096 --td3_set start_timesteps=4096 --td3_set train_updates_per_step=8 --ppo_set total_steps=16384 --ppo_set eval_interval=4096
+```
+
+目标口径：
+
+- `terminal_code=1`
+- `tail_hold_pass=true`
+- `peak_overshoot` 尽量低
+- near-target stern 尽量低，优先看 `post_hit_mean_abs_stern_deg` 与 `tail_mean_abs_stern_deg`
 
 ### 10.3 把训练正式拆成两阶段
 

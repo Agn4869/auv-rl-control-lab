@@ -33,6 +33,8 @@ class DepthEnvConfig:
     prop: float = 2.4
     rudder_limit_rad: float = float(30.0 * D2R)
     elevator_limit_rad: float = float(20.0 * D2R)
+    action_mode: str = "stern_direct"
+    stern_rate_limit_deg_s: float = 10.0
     near_target_stern_limit_band: float = 0.0
     near_target_stern_limit_min_scale: float = 1.0
     fixed_target_depth: Optional[float] = None
@@ -249,6 +251,7 @@ def stern_from_action(
     *,
     current_depth: Optional[torch.Tensor] = None,
     target_depth: Optional[torch.Tensor] = None,
+    prev_stern: Optional[torch.Tensor] = None,
 ) -> torch.Tensor:
     action = torch.as_tensor(action, dtype=torch.float32).reshape(-1)
     action = action.clamp(-1.0, 1.0)
@@ -267,6 +270,19 @@ def stern_from_action(
         depth_error = torch.abs(current_depth - target_depth)
         limit_scale = min_scale + (1.0 - min_scale) * torch.clamp(depth_error / band, min=0.0, max=1.0)
         stern_limit = stern_limit * limit_scale
+    if str(config.action_mode) == "stern_rate":
+        if prev_stern is None:
+            prev_stern = torch.zeros_like(action)
+        prev_stern = torch.as_tensor(prev_stern, device=action.device, dtype=action.dtype).reshape(-1)
+        if prev_stern.numel() == 1 and action.numel() > 1:
+            prev_stern = prev_stern.expand(action.numel())
+        if prev_stern.numel() != action.numel():
+            raise ValueError("prev_stern must broadcast to match action")
+        rate_limit = float(config.stern_rate_limit_deg_s) * D2R * float(config.dt)
+        stern = prev_stern + action * rate_limit
+        return torch.clamp(stern, min=-stern_limit, max=stern_limit)
+    if str(config.action_mode) != "stern_direct":
+        raise ValueError(f"unknown action_mode: {config.action_mode}")
     return action * stern_limit
 
 
@@ -276,6 +292,7 @@ def actuation_from_action(
     *,
     current_depth: Optional[torch.Tensor] = None,
     target_depth: Optional[torch.Tensor] = None,
+    prev_stern: Optional[torch.Tensor] = None,
     generator: Optional[torch.Generator] = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     action = action.reshape(-1)
@@ -284,6 +301,7 @@ def actuation_from_action(
         config,
         current_depth=current_depth,
         target_depth=target_depth,
+        prev_stern=prev_stern,
     )
     prop = torch.full_like(stern, float(config.prop))
     if config.random_rudder:
