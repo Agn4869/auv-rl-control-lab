@@ -100,6 +100,7 @@ ROLLOUT_ENV_KEYS = (
     "reward_near_target_elevator_scale",
     "near_target_stern_limit_band",
     "near_target_stern_limit_min_scale",
+    "near_target_stern_limit_mode",
     "reward_brake_zone",
     "reward_brake_depth_rate_coeff",
     "reward_brake_stern_coeff",

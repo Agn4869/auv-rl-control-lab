@@ -142,6 +142,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reward_near_target_elevator_scale", type=float, default=0.0)
     parser.add_argument("--near_target_stern_limit_band", type=float, default=0.0)
     parser.add_argument("--near_target_stern_limit_min_scale", type=float, default=1.0)
+    parser.add_argument(
+        "--near_target_stern_limit_mode",
+        choices=("symmetric", "positive_only", "positive_brake"),
+        default="symmetric",
+    )
     parser.add_argument("--reward_brake_zone", type=float, default=0.8)
     parser.add_argument("--reward_brake_depth_rate_coeff", type=float, default=2.5)
     parser.add_argument("--reward_brake_stern_coeff", type=float, default=0.02)
@@ -229,6 +234,7 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
         reward_near_target_elevator_scale=float(args.reward_near_target_elevator_scale),
         near_target_stern_limit_band=float(args.near_target_stern_limit_band),
         near_target_stern_limit_min_scale=float(args.near_target_stern_limit_min_scale),
+        near_target_stern_limit_mode=str(args.near_target_stern_limit_mode),
         reward_brake_zone=float(args.reward_brake_zone),
         reward_brake_depth_rate_coeff=float(args.reward_brake_depth_rate_coeff),
         reward_brake_stern_coeff=float(args.reward_brake_stern_coeff),

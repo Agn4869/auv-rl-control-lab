@@ -152,6 +152,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--reward_near_target_elevator_scale", type=float, default=0.0)
     parser.add_argument("--near_target_stern_limit_band", type=float, default=0.0)
     parser.add_argument("--near_target_stern_limit_min_scale", type=float, default=1.0)
+    parser.add_argument(
+        "--near_target_stern_limit_mode",
+        choices=("symmetric", "positive_only", "positive_brake"),
+        default="symmetric",
+    )
     parser.add_argument("--reward_brake_zone", type=float, default=0.8)
     parser.add_argument("--reward_brake_depth_rate_coeff", type=float, default=2.5)
     parser.add_argument("--reward_brake_stern_coeff", type=float, default=0.02)

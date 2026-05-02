@@ -37,6 +37,7 @@ class DepthEnvConfig:
     stern_rate_limit_deg_s: float = 10.0
     near_target_stern_limit_band: float = 0.0
     near_target_stern_limit_min_scale: float = 1.0
+    near_target_stern_limit_mode: str = "symmetric"
     fixed_target_depth: Optional[float] = None
     min_target_depth: float = 2.0
     max_target_depth: float = 20.0
@@ -256,6 +257,8 @@ def stern_from_action(
     action = torch.as_tensor(action, dtype=torch.float32).reshape(-1)
     action = action.clamp(-1.0, 1.0)
     stern_limit = torch.full_like(action, float(config.elevator_limit_rad))
+    stern_min = -stern_limit
+    stern_max = stern_limit
     band = max(float(config.near_target_stern_limit_band), 0.0)
     min_scale = min(max(float(config.near_target_stern_limit_min_scale), 0.0), 1.0)
     if band > 0.0 and min_scale < 1.0 and current_depth is not None and target_depth is not None:
@@ -269,7 +272,17 @@ def stern_from_action(
             raise ValueError("current_depth and target_depth must broadcast to match action")
         depth_error = torch.abs(current_depth - target_depth)
         limit_scale = min_scale + (1.0 - min_scale) * torch.clamp(depth_error / band, min=0.0, max=1.0)
-        stern_limit = stern_limit * limit_scale
+        limited_stern = stern_limit * limit_scale
+        limit_mode = str(config.near_target_stern_limit_mode)
+        if limit_mode == "symmetric":
+            stern_min = -limited_stern
+            stern_max = limited_stern
+        elif limit_mode == "positive_only":
+            stern_max = limited_stern
+        elif limit_mode == "positive_brake":
+            stern_max = torch.where(current_depth >= target_depth, torch.zeros_like(limited_stern), limited_stern)
+        else:
+            raise ValueError(f"unknown near_target_stern_limit_mode: {config.near_target_stern_limit_mode}")
     if str(config.action_mode) == "stern_rate":
         if prev_stern is None:
             prev_stern = torch.zeros_like(action)
@@ -280,10 +293,11 @@ def stern_from_action(
             raise ValueError("prev_stern must broadcast to match action")
         rate_limit = float(config.stern_rate_limit_deg_s) * D2R * float(config.dt)
         stern = prev_stern + action * rate_limit
-        return torch.clamp(stern, min=-stern_limit, max=stern_limit)
+        return torch.minimum(torch.maximum(stern, stern_min), stern_max)
     if str(config.action_mode) != "stern_direct":
         raise ValueError(f"unknown action_mode: {config.action_mode}")
-    return action * stern_limit
+    stern = action * stern_limit
+    return torch.minimum(torch.maximum(stern, stern_min), stern_max)
 
 
 def actuation_from_action(
