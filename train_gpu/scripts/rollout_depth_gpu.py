@@ -72,6 +72,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reset_initial_depth_jitter", type=float, default=0.0)
     parser.add_argument("--reset_initial_u", type=float, default=0.0)
     parser.add_argument("--reset_initial_u_jitter", type=float, default=0.0)
+    parser.add_argument("--reset_initial_w", type=float, default=0.0)
+    parser.add_argument("--reset_initial_w_jitter", type=float, default=0.0)
+    parser.add_argument("--reset_initial_pitch_deg", type=float, default=0.0)
+    parser.add_argument("--reset_initial_pitch_jitter_deg", type=float, default=0.0)
+    parser.add_argument("--reset_initial_q_deg_s", type=float, default=0.0)
+    parser.add_argument("--reset_initial_q_jitter_deg_s", type=float, default=0.0)
     parser.add_argument("--manual_actions", default="0.5,-0.5,1.0,-1.0")
     parser.add_argument("--model_prefix", default="")
     parser.add_argument("--device", default="cpu", choices=("cpu", "cuda"))
@@ -168,6 +174,12 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
         reset_initial_depth_jitter=float(args.reset_initial_depth_jitter),
         reset_initial_u=float(args.reset_initial_u),
         reset_initial_u_jitter=float(args.reset_initial_u_jitter),
+        reset_initial_w=float(args.reset_initial_w),
+        reset_initial_w_jitter=float(args.reset_initial_w_jitter),
+        reset_initial_pitch_deg=float(args.reset_initial_pitch_deg),
+        reset_initial_pitch_jitter_deg=float(args.reset_initial_pitch_jitter_deg),
+        reset_initial_q_deg_s=float(args.reset_initial_q_deg_s),
+        reset_initial_q_jitter_deg_s=float(args.reset_initial_q_jitter_deg_s),
         enable_proximity_reward=bool(args.enable_proximity_reward),
         proximity_reward_mode=str(args.proximity_reward_mode),
         success_depth_threshold=float(args.success_depth_threshold),

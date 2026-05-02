@@ -47,6 +47,12 @@ class DepthEnvConfig:
     reset_initial_depth_jitter: float = 0.0
     reset_initial_u: float = 0.0
     reset_initial_u_jitter: float = 0.0
+    reset_initial_w: float = 0.0
+    reset_initial_w_jitter: float = 0.0
+    reset_initial_pitch_deg: float = 0.0
+    reset_initial_pitch_jitter_deg: float = 0.0
+    reset_initial_q_deg_s: float = 0.0
+    reset_initial_q_jitter_deg_s: float = 0.0
     safety_depth_multiplier: float = 2.0
     depth_limit: float = 20.0
     pitch_limit_deg: float = 50.0
@@ -184,6 +190,56 @@ def default_reset_state(
             float(config.reset_initial_u_jitter),
         )
     state[:, IDX_U] = torch.clamp_min(reset_initial_u, 0.0)
+    reset_initial_w = torch.full(
+        (batch_size,),
+        float(config.reset_initial_w),
+        device=device,
+        dtype=dtype,
+    )
+    if float(config.reset_initial_w_jitter) > 0.0:
+        reset_initial_w = reset_initial_w + torch.empty(
+            (batch_size,),
+            device=device,
+            dtype=dtype,
+        ).uniform_(
+            -float(config.reset_initial_w_jitter),
+            float(config.reset_initial_w_jitter),
+        )
+    state[:, IDX_W] = reset_initial_w
+
+    reset_initial_pitch = torch.full(
+        (batch_size,),
+        float(config.reset_initial_pitch_deg) * D2R,
+        device=device,
+        dtype=dtype,
+    )
+    if float(config.reset_initial_pitch_jitter_deg) > 0.0:
+        reset_initial_pitch = reset_initial_pitch + torch.empty(
+            (batch_size,),
+            device=device,
+            dtype=dtype,
+        ).uniform_(
+            -float(config.reset_initial_pitch_jitter_deg) * D2R,
+            float(config.reset_initial_pitch_jitter_deg) * D2R,
+        )
+    state[:, IDX_PITCH] = reset_initial_pitch
+
+    reset_initial_q = torch.full(
+        (batch_size,),
+        float(config.reset_initial_q_deg_s) * D2R,
+        device=device,
+        dtype=dtype,
+    )
+    if float(config.reset_initial_q_jitter_deg_s) > 0.0:
+        reset_initial_q = reset_initial_q + torch.empty(
+            (batch_size,),
+            device=device,
+            dtype=dtype,
+        ).uniform_(
+            -float(config.reset_initial_q_jitter_deg_s) * D2R,
+            float(config.reset_initial_q_jitter_deg_s) * D2R,
+        )
+    state[:, IDX_Q] = reset_initial_q
     return state
 
 
