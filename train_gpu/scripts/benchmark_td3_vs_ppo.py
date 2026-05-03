@@ -148,7 +148,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--python_exe", default=sys.executable)
     parser.add_argument("--rollout_steps", type=int, default=240)
     parser.add_argument("--tail_window", type=int, default=80)
-    parser.add_argument("--selection_mode", choices=("final", "native_best"), default="final")
+    parser.add_argument("--selection_mode", choices=("final", "native_best", "metric_best"), default="final")
     parser.add_argument("--output_dir", default="")
     parser.add_argument("--list_presets", action="store_true")
     parser.add_argument(
@@ -275,7 +275,13 @@ def preferred_rollout_artifact(
 ) -> tuple[Path, Path, str]:
     artifacts = dict(train_summary.get("artifacts", {}))
     if str(algo).lower() == "ppo":
-        if selection_mode == "native_best":
+        if selection_mode == "metric_best":
+            metric_summary_path = artifacts.get("metric_best_summary_path")
+            metric_summary = read_json(metric_summary_path) if metric_summary_path else {}
+            summary_path = metric_summary.get("rollout_summary_path") or artifacts.get("best_rollout_summary_path")
+            trajectory_path = metric_summary.get("rollout_trajectory_path") or artifacts.get("best_rollout_trajectory_path")
+            policy_source = "ppo_metric_best" if metric_summary_path else "native_best_fallback"
+        elif selection_mode == "native_best":
             summary_path = artifacts.get("best_rollout_summary_path") or artifacts.get("final_rollout_summary_path")
             trajectory_path = artifacts.get("best_rollout_trajectory_path") or artifacts.get("final_rollout_trajectory_path")
             policy_source = "ppo_eval_callback_best" if artifacts.get("best_rollout_summary_path") else "final_fallback"
@@ -448,7 +454,7 @@ def build_td3_rollout_command(
     summary = dict(train_summary.get("summary", {}))
     env_config = dict(train_summary.get("env_config", {}))
     artifacts = dict(train_summary.get("artifacts", {}))
-    if selection_mode == "native_best":
+    if selection_mode in ("native_best", "metric_best"):
         model_prefix = summary.get("best_model_prefix") or artifacts.get("best_model_prefix")
     else:
         model_prefix = summary.get("model_prefix") or artifacts.get("model_prefix")
@@ -670,9 +676,10 @@ def main() -> None:
             "allow_unaligned_env": bool(args.allow_unaligned_env),
             "selection_mode": str(args.selection_mode),
             "selection_mode_note": (
-                "final compares each trainer final policy. native_best compares trainer-native best policies and is not a common selector."
+                "final compares each trainer final policy. native_best compares trainer-native best policies. "
+                "metric_best uses PPO control-metric checkpoints when available."
             ),
-            "td3_policy_source": "td3_native_best" if str(args.selection_mode) == "native_best" else "final",
+            "td3_policy_source": "td3_native_best" if str(args.selection_mode) in ("native_best", "metric_best") else "final",
             "ppo_policy_source": ppo_policy_source,
             "preflight_env_override_diff": preflight_env_override_diff,
             "env_config_diff": env_config_diff,
