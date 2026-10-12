@@ -85,6 +85,15 @@ auv-benchmark \
 
 The ADRC implementation is a portable mathematical baseline inspired by the field depth-control design. It returns a normalized stern command for simulation. It does not contain sensor calibration, serial communication, MAVLink, GPIO/PWM, or real-vehicle safety logic. The simulator's depth, pitch, stern-angle, and `b0` sign conventions must be validated before using ADRC results as a comparison baseline.
 
+## ROS/Gazebo boundary
+
+The default training and rollout path is headless and does not require ROS or Gazebo. The repository contains two optional compatibility utilities:
+
+- `src/auv_depth_rl/cli/eval_depth.py` imports `rospy` and an external legacy `ArmsAUVDepthControlEnvR` module only when explicitly invoked.
+- `src/auv_depth_rl/cli/compare_with_gazebo.py` compares recorded trajectories with either the headless environment or a deterministic legacy reference; it does not launch a ROS/Gazebo workspace itself.
+
+No ROS workspace, `package.xml`, launch files, Gazebo worlds, models, plugins, or hardware drivers are included.
+
 ## Current limitations
 
 - The headless dynamics are a research model, not a validated vehicle model.
@@ -95,3 +104,7 @@ The ADRC implementation is a portable mathematical baseline inspired by the fiel
 ## Name
 
 Repository name: `auv-rl-control-lab`.
+
+## License
+
+This project is released under the MIT License. See `LICENSE`.
