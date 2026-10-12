@@ -9,10 +9,13 @@ try:
     from .reward import compute_depth_reward
     from .utils import (
         IDX_DEPTH,
+        OBS_DIM,
         STATE_DIM,
         DepthEnvConfig,
         actuation_from_action,
+        advance_reference_depth,
         default_reset_state,
+        initialize_reference_depth,
         normalized_observation,
         sample_target_depth,
         zeros_state,
@@ -22,10 +25,13 @@ except ImportError:
     from reward import compute_depth_reward
     from utils import (
         IDX_DEPTH,
+        OBS_DIM,
         STATE_DIM,
         DepthEnvConfig,
         actuation_from_action,
+        advance_reference_depth,
         default_reset_state,
+        initialize_reference_depth,
         normalized_observation,
         sample_target_depth,
         zeros_state,
@@ -44,7 +50,8 @@ class DepthVectorEnv:
         self.prev_action = torch.zeros((self.num_envs, 1), device=self.device, dtype=self.dtype)
         self.prev_stern = torch.zeros((self.num_envs,), device=self.device, dtype=self.dtype)
         self.target_depth = sample_target_depth(self.num_envs, self.config, self.device, self.dtype)
-        self.prev_abs_depth_error = torch.abs(self.state[:, IDX_DEPTH] - self.target_depth)
+        self.reference_depth = initialize_reference_depth(self.state[:, IDX_DEPTH], self.target_depth, self.config)
+        self.prev_abs_depth_error = torch.abs(self.state[:, IDX_DEPTH] - self.reference_depth)
         self.success_counter = torch.zeros((self.num_envs,), device=self.device, dtype=torch.long)
         self.steps = torch.zeros((self.num_envs,), device=self.device, dtype=torch.long)
         self.timeout = torch.zeros((self.num_envs,), device=self.device, dtype=torch.bool)
@@ -57,7 +64,7 @@ class DepthVectorEnv:
 
     @property
     def observation_dim(self) -> int:
-        return 8
+        return OBS_DIM
 
     @property
     def action_dim(self) -> int:
@@ -72,7 +79,7 @@ class DepthVectorEnv:
         return self.target_depth
 
     def observation(self) -> torch.Tensor:
-        return normalized_observation(self.state, self.target_depth, self.config)
+        return normalized_observation(self.state, self.reference_depth, self.target_depth, self.config)
 
     def _coerce_mask(self, mask: Optional[torch.Tensor]) -> torch.Tensor:
         if mask is None:
@@ -161,20 +168,32 @@ class DepthVectorEnv:
             self.target_depth[mask] = sample_target_depth(count, self.config, self.device, self.dtype)
         else:
             self.target_depth[mask] = self._coerce_target_depths(target_depths, count)
-        self.prev_abs_depth_error[mask] = torch.abs(self.state[mask, IDX_DEPTH] - self.target_depth[mask])
+        self.reference_depth[mask] = initialize_reference_depth(
+            self.state[mask, IDX_DEPTH],
+            self.target_depth[mask],
+            self.config,
+        )
+        self.prev_abs_depth_error[mask] = torch.abs(self.state[mask, IDX_DEPTH] - self.reference_depth[mask])
         return self.observation()
 
     def step(self, actions) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, dict[str, torch.Tensor]]:
         action_tensor = self._coerce_actions(actions)
+        action_alpha = min(max(float(self.config.action_ema_alpha), 0.0), 1.0)
+        prev_action_before_step = self.prev_action.clone()
+        if action_alpha < 1.0:
+            applied_action = action_alpha * action_tensor + (1.0 - action_alpha) * prev_action_before_step
+            applied_action = applied_action.clamp(-1.0, 1.0)
+        else:
+            applied_action = action_tensor
         already_done = self.done.clone()
         active = ~already_done
 
         if active.any():
             prop, stern, rudder = actuation_from_action(
-                action_tensor[:, 0],
+                applied_action[:, 0],
                 self.config,
                 current_depth=self.state[:, IDX_DEPTH],
-                target_depth=self.target_depth,
+                target_depth=self.reference_depth,
                 prev_stern=self.prev_stern,
             )
             active_mask = active.nonzero(as_tuple=False).squeeze(-1)
@@ -192,21 +211,30 @@ class DepthVectorEnv:
             stern = self.prev_stern.clone()
             prev_stern_before_step = self.prev_stern.clone()
 
+        next_reference_depth = self.reference_depth.clone()
+        if active.any():
+            next_reference_depth[active] = advance_reference_depth(
+                self.reference_depth[active],
+                self.target_depth[active],
+                self.config,
+            )
         reward, components = compute_depth_reward(
             self.state,
             self.target_depth,
-            self.prev_action,
-            action_tensor,
+            prev_action_before_step,
+            applied_action,
             self.prev_abs_depth_error,
             self.success_counter,
             self.config,
+            reference_depth=next_reference_depth,
             stern=stern,
             prev_stern=prev_stern_before_step,
         )
         reward = torch.where(already_done, torch.zeros_like(reward), reward)
+        self.reference_depth = next_reference_depth
         self.prev_abs_depth_error = components["depth_error"].clone()
         self.success_counter = components["success_counter"].to(dtype=torch.long)
-        self.prev_action = action_tensor
+        self.prev_action = applied_action
         safety_depth = torch.minimum(
             torch.full_like(self.target_depth, float(self.config.depth_limit)),
             self.config.safety_depth_multiplier * self.target_depth,
@@ -226,6 +254,7 @@ class DepthVectorEnv:
         self.terminal_code = torch.where(self.invalid_state, torch.full_like(self.terminal_code, 4), self.terminal_code)
         info = components
         info["target_depth"] = self.target_depth.clone()
+        info["reference_depth"] = self.reference_depth.clone()
         info["depth"] = self.state[:, IDX_DEPTH].clone()
         info["stern"] = self.prev_stern.clone()
         info["steps"] = self.steps.clone()

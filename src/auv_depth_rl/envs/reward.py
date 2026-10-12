@@ -117,12 +117,16 @@ def compute_depth_reward(
     success_counter: torch.Tensor,
     config: DepthEnvConfig,
     *,
+    reference_depth: torch.Tensor | None = None,
     stern: torch.Tensor | None = None,
     prev_stern: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     state, squeeze = _batched_state(state)
     batch = state.shape[0]
     target_depth = _coerce_vector(target_depth, batch, state)
+    if reference_depth is None:
+        reference_depth = target_depth
+    reference_depth = _coerce_vector(reference_depth, batch, state)
     prev_abs_depth_error = _coerce_vector(prev_abs_depth_error, batch, state)
     action = _coerce_vector(action, batch, state)
     prev_action = _coerce_vector(prev_action, batch, state)
@@ -132,7 +136,9 @@ def compute_depth_reward(
     if success_counter.numel() != batch:
         raise ValueError("success_counter must be scalar or match batch size")
 
-    depth_error = torch.abs(state[:, IDX_DEPTH] - target_depth)
+    reference_gap = torch.abs(reference_depth - target_depth)
+    reference_reached = reference_gap <= float(config.success_depth_threshold)
+    depth_error = torch.abs(state[:, IDX_DEPTH] - reference_depth)
     pitch_deg = state[:, IDX_PITCH] * R2D
     q_deg_s = state[:, IDX_Q] * R2D
     depth_rate = -state[:, IDX_U] * torch.sin(state[:, IDX_PITCH]) + state[:, IDX_W] * torch.cos(state[:, IDX_PITCH])
@@ -143,7 +149,7 @@ def compute_depth_reward(
             action,
             config,
             current_depth=state[:, IDX_DEPTH],
-            target_depth=target_depth,
+            target_depth=reference_depth,
             prev_stern=prev_stern,
         )
     else:
@@ -153,13 +159,14 @@ def compute_depth_reward(
             prev_action,
             config,
             current_depth=state[:, IDX_DEPTH],
-            target_depth=target_depth,
+            target_depth=reference_depth,
         )
     else:
         prev_stern = _coerce_vector(prev_stern, batch, state)
     elevator_deg = stern * R2D
     elevator_delta_deg = (stern - prev_stern) * R2D
-    overshoot = torch.clamp(state[:, IDX_DEPTH] - (target_depth + float(config.overshoot_margin)), min=0.0)
+    overshoot = torch.clamp(state[:, IDX_DEPTH] - (reference_depth + float(config.overshoot_margin)), min=0.0)
+    reference_overshoot = torch.clamp(state[:, IDX_DEPTH] - reference_depth, min=0.0)
     target_overshoot = torch.clamp(state[:, IDX_DEPTH] - target_depth, min=0.0)
     depth_progress = prev_abs_depth_error - depth_error
     in_progress_band = depth_error > float(config.reward_progress_gate)
@@ -169,7 +176,7 @@ def compute_depth_reward(
         torch.ones_like(depth_error),
     )
     shallow_progress_scale = torch.where(
-        state[:, IDX_DEPTH] < target_depth,
+        state[:, IDX_DEPTH] < reference_depth,
         torch.full_like(depth_error, float(config.reward_shallow_progress_scale)),
         torch.ones_like(depth_error),
     )
@@ -179,7 +186,7 @@ def compute_depth_reward(
     brake_scale = torch.zeros_like(depth_error)
     if brake_zone > 0.0:
         brake_scale = torch.clamp(1.0 - depth_error / brake_zone, min=0.0, max=1.0)
-    brake_scale = torch.where(target_overshoot > 0.0, torch.ones_like(brake_scale), brake_scale)
+    brake_scale = torch.where(reference_overshoot > 0.0, torch.ones_like(brake_scale), brake_scale)
     pitch_penalty_scale = 1.0 + near_target_scale * float(config.reward_near_target_pitch_scale)
     q_penalty_scale = 1.0 + near_target_scale * float(config.reward_near_target_q_scale)
     elevator_penalty_scale = 1.0 + near_target_scale * float(config.reward_near_target_elevator_scale)
@@ -196,8 +203,8 @@ def compute_depth_reward(
     )
     reward_overshoot = -float(config.reward_overshoot_coeff) * (
         overshoot
-        + float(config.reward_target_overshoot_linear_coeff) * target_overshoot
-        + 2.0 * target_overshoot * target_overshoot
+        + float(config.reward_target_overshoot_linear_coeff) * reference_overshoot
+        + 2.0 * reference_overshoot * reference_overshoot
     )
     reward_brake_depth_rate = -float(config.reward_brake_depth_rate_coeff) * brake_scale * torch.abs(depth_rate)
     reward_brake_stern = -float(config.reward_brake_stern_coeff) * brake_scale * torch.abs(elevator_deg)
@@ -208,7 +215,7 @@ def compute_depth_reward(
         & (elevator_deg > 0.0)
     )
     wrong_sign_recover = (
-        (target_overshoot > 0.0)
+        (reference_overshoot > 0.0)
         & (elevator_deg > 0.0)
     )
     wrong_sign_mask = wrong_sign_dive | wrong_sign_recover
@@ -230,10 +237,10 @@ def compute_depth_reward(
             proximity_mid_bonus,
             proximity_near_scale,
             proximity_mid_scale,
-        ) = _compute_proximity_reward(depth_error, target_depth, target_overshoot, config)
+        ) = _compute_proximity_reward(depth_error, reference_depth, reference_overshoot, config)
 
     progress_scale = torch.ones_like(depth_error)
-    progress_taper_band = _compute_progress_taper_band(target_depth, config)
+    progress_taper_band = _compute_progress_taper_band(reference_depth, config)
     taper_mask = progress_taper_band > 0.0
     if taper_mask.any():
         tapered = torch.clamp(depth_error / torch.clamp(progress_taper_band, min=1e-6), max=1.0)
@@ -253,7 +260,7 @@ def compute_depth_reward(
     success_depth_rate_threshold = max(float(config.success_depth_rate_threshold), 0.0)
     success_q_limit_deg_s = max(float(config.success_q_limit_deg_s), 0.0)
     success_stern_limit_deg = max(float(config.success_stern_limit_deg), 0.0)
-    success_mask = (depth_error < float(config.success_depth_threshold)) & (
+    success_mask = reference_reached & (depth_error < float(config.success_depth_threshold)) & (
         torch.abs(state[:, IDX_PITCH]) < success_pitch_limit_rad
     )
     if success_depth_rate_threshold > 0.0:
@@ -343,6 +350,9 @@ def compute_depth_reward(
         "reward_hold_milestone": reward_hold_milestone,
         "reward_success_bonus": reward_success_bonus,
         "depth_error": depth_error,
+        "reference_depth": reference_depth,
+        "reference_gap": reference_gap,
+        "reference_reached": reference_reached,
         "depth_progress": depth_progress,
         "progress_scale": progress_scale,
         "shallow_progress_scale": shallow_progress_scale,
@@ -361,6 +371,7 @@ def compute_depth_reward(
         "elevator_penalty_scale": elevator_penalty_scale,
         "in_progress_band": in_progress_band,
         "overshoot": overshoot,
+        "reference_overshoot": reference_overshoot,
         "target_overshoot": target_overshoot,
         "in_success_band": in_success_band,
         "success_counter": next_success_counter,

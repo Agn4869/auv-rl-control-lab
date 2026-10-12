@@ -10,28 +10,23 @@ from typing import Any
 import numpy as np
 
 
-THIS_DIR = Path(__file__).resolve().parent
-PACKAGE_ROOT = THIS_DIR.parent
-if str(PACKAGE_ROOT) not in sys.path:
-    sys.path.insert(0, str(PACKAGE_ROOT))
-
-from scripts import DEFAULT_AIM_DEPTH
-from scripts import DEFAULT_DT
-from scripts import DEFAULT_PROP
-from scripts import D2R
-from scripts import ELEVATOR_LIMIT_RAD
-from scripts import R2D
-from scripts import default_initial_state
-from scripts import ensure_dir
-from scripts import episode_rows
-from scripts import legacy_reference_step
-from scripts import read_csv_rows
-from scripts import read_json
-from scripts import reference_reward
-from scripts import state_from_mapping
-from scripts import state_from_row
-from scripts import write_csv
-from scripts import write_json
+from auv_depth_rl.artifacts import DEFAULT_AIM_DEPTH
+from auv_depth_rl.artifacts import DEFAULT_DT
+from auv_depth_rl.artifacts import DEFAULT_PROP
+from auv_depth_rl.artifacts import D2R
+from auv_depth_rl.artifacts import ELEVATOR_LIMIT_RAD
+from auv_depth_rl.artifacts import R2D
+from auv_depth_rl.artifacts import default_initial_state
+from auv_depth_rl.artifacts import ensure_dir
+from auv_depth_rl.artifacts import episode_rows
+from auv_depth_rl.artifacts import legacy_reference_step
+from auv_depth_rl.artifacts import read_csv_rows
+from auv_depth_rl.artifacts import read_json
+from auv_depth_rl.artifacts import reference_reward
+from auv_depth_rl.artifacts import state_from_mapping
+from auv_depth_rl.artifacts import state_from_row
+from auv_depth_rl.artifacts import write_csv
+from auv_depth_rl.artifacts import write_json
 
 
 STATE_KEYS = (
@@ -52,7 +47,7 @@ STATE_KEYS = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Replay a Gazebo trajectory through either the legacy numpy reference or the headless train_gpu env."
+        description="Replay a trajectory through the optional legacy Gazebo adapter or the headless env."
     )
     parser.add_argument("--trajectory_csv", required=True)
     parser.add_argument("--summary_json", default="")
@@ -266,9 +261,9 @@ class HeadlessReplayBackend:
     ) -> None:
         try:
             import torch
-            from envs import DepthEnvConfig, DepthSingleEnv
+            from auv_depth_rl.envs import DepthEnvConfig, DepthSingleEnv
         except Exception as exc:
-            raise RuntimeError("Failed to import the headless train_gpu env implementation.") from exc
+            raise RuntimeError("Failed to import the headless auv_depth_rl env implementation.") from exc
 
         if device == "auto":
             resolved_device = "cuda" if torch.cuda.is_available() else "cpu"

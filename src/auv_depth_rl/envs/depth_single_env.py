@@ -51,6 +51,10 @@ class DepthSingleEnv:
         return self._vec_env.target_depth[0]
 
     @property
+    def reference_depth(self) -> torch.Tensor:
+        return self._vec_env.reference_depth[0]
+
+    @property
     def aim_depth(self) -> float:
         return float(self._vec_env.target_depth[0].item())
 

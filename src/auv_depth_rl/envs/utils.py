@@ -10,7 +10,7 @@ D2R = float(torch.pi / 180.0)
 R2D = 1.0 / D2R
 
 STATE_DIM = 12
-OBS_DIM = 8
+OBS_DIM = 9
 ACTION_DIM = 1
 
 IDX_X = 0
@@ -34,10 +34,12 @@ class DepthEnvConfig:
     rudder_limit_rad: float = float(30.0 * D2R)
     elevator_limit_rad: float = float(20.0 * D2R)
     action_mode: str = "stern_direct"
+    action_ema_alpha: float = 1.0
     stern_rate_limit_deg_s: float = 10.0
     near_target_stern_limit_band: float = 0.0
     near_target_stern_limit_min_scale: float = 1.0
     near_target_stern_limit_mode: str = "symmetric"
+    reference_depth_rate_mps: float = 0.0
     fixed_target_depth: Optional[float] = None
     min_target_depth: float = 2.0
     max_target_depth: float = 20.0
@@ -262,15 +264,45 @@ def sample_target_depth(
     return torch.empty((batch_size,), device=device, dtype=dtype).uniform_(low, high)
 
 
+def initialize_reference_depth(
+    current_depth: torch.Tensor,
+    target_depth: torch.Tensor,
+    config: DepthEnvConfig,
+) -> torch.Tensor:
+    current_depth = current_depth.reshape(-1)
+    target_depth = target_depth.reshape(-1)
+    if float(config.reference_depth_rate_mps) <= 0.0:
+        return target_depth.clone()
+    return current_depth.clone()
+
+
+def advance_reference_depth(
+    reference_depth: torch.Tensor,
+    target_depth: torch.Tensor,
+    config: DepthEnvConfig,
+) -> torch.Tensor:
+    reference_depth = reference_depth.reshape(-1)
+    target_depth = target_depth.reshape(-1)
+    rate = max(float(config.reference_depth_rate_mps), 0.0)
+    if rate <= 0.0:
+        return target_depth.clone()
+    max_delta = torch.full_like(reference_depth, rate * float(config.dt))
+    delta = target_depth - reference_depth
+    step = torch.minimum(torch.abs(delta), max_delta)
+    return reference_depth + torch.sign(delta) * step
+
+
 def observation_from_state(
     state: torch.Tensor,
+    reference_depth: torch.Tensor,
     target_depth: torch.Tensor,
 ) -> torch.Tensor:
+    reference_depth = reference_depth.reshape(-1)
     target_depth = target_depth.reshape(-1)
     pitch_deg = state[:, IDX_PITCH] * R2D
     return torch.stack(
         (
-            state[:, IDX_DEPTH] - target_depth,
+            state[:, IDX_DEPTH] - reference_depth,
             pitch_deg,
             state[:, IDX_U],
             state[:, IDX_V],
@@ -278,13 +310,19 @@ def observation_from_state(
             state[:, IDX_P],
             state[:, IDX_Q],
             state[:, IDX_R],
+            target_depth - reference_depth,
         ),
         dim=1,
     )
 
 
-def normalized_observation(state: torch.Tensor, target_depth: torch.Tensor, config: DepthEnvConfig) -> torch.Tensor:
-    obs = observation_from_state(state, target_depth)
+def normalized_observation(
+    state: torch.Tensor,
+    reference_depth: torch.Tensor,
+    target_depth: torch.Tensor,
+    config: DepthEnvConfig,
+) -> torch.Tensor:
+    obs = observation_from_state(state, reference_depth, target_depth)
     scales = torch.tensor(
         [
             config.depth_limit,
@@ -295,6 +333,7 @@ def normalized_observation(state: torch.Tensor, target_depth: torch.Tensor, conf
             config.p_limit,
             config.q_limit,
             config.r_limit,
+            config.depth_limit,
         ],
         device=state.device,
         dtype=state.dtype,
@@ -387,6 +426,7 @@ def actuation_from_action(
 
 __all__ = [
     "ACTION_DIM",
+    "advance_reference_depth",
     "D2R",
     "DepthEnvConfig",
     "IDX_DEPTH",
@@ -401,6 +441,7 @@ __all__ = [
     "IDX_X",
     "IDX_Y",
     "IDX_YAW",
+    "initialize_reference_depth",
     "OBS_DIM",
     "R2D",
     "STATE_DIM",

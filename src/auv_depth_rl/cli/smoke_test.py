@@ -9,14 +9,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 
-THIS_DIR = Path(__file__).resolve().parent
-TRAIN_GPU_ROOT = THIS_DIR.parent
-PACKAGE_PARENT = TRAIN_GPU_ROOT.parent
-
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
+RUNS_ROOT = PROJECT_ROOT / "runs"
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Run a minimal end-to-end smoke test for the headless train_gpu stack."
+        description="Run a minimal end-to-end smoke test for the auv_depth_rl stack."
     )
     parser.add_argument("--device", default="cpu", choices=("cpu", "cuda"))
     parser.add_argument("--num_envs", type=int, default=4)
@@ -26,7 +24,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rollout_steps", type=int, default=5)
     parser.add_argument(
         "--output_dir",
-        default=str(TRAIN_GPU_ROOT / "runs" / "smoke_test"),
+        default=str(RUNS_ROOT / "smoke_test"),
     )
     return parser.parse_args()
 
@@ -64,7 +62,7 @@ def main() -> None:
     train_command = [
         sys.executable,
         "-m",
-        "train_gpu.scripts.train_depth_gpu",
+        "auv_depth_rl.cli.train_td3",
         "--device",
         args.device,
         "--num_envs",
@@ -81,7 +79,7 @@ def main() -> None:
     rollout_command = [
         sys.executable,
         "-m",
-        "train_gpu.scripts.rollout_depth_gpu",
+        "auv_depth_rl.cli.rollout",
         "--mode",
         "manual",
         "--steps",
@@ -90,8 +88,8 @@ def main() -> None:
         str(rollout_dir),
     ]
 
-    train_result = run_command(train_command, PACKAGE_PARENT)
-    rollout_result = run_command(rollout_command, PACKAGE_PARENT)
+    train_result = run_command(train_command, PROJECT_ROOT)
+    rollout_result = run_command(rollout_command, PROJECT_ROOT)
     succeeded = train_result["returncode"] == 0 and rollout_result["returncode"] == 0
 
     report = {

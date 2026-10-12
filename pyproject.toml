@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "auv-rl-control-lab"
+version = "0.1.0"
+description = "AUV depth-control research core with classical control and reinforcement learning"
+readme = "README.md"
+requires-python = ">=3.8"
+dependencies = [
+  "numpy>=1.19",
+  "matplotlib>=3.3",
+  "torch>=1.10",
+]
+
+[project.optional-dependencies]
+ppo = [
+  "gymnasium==0.29.1",
+  "stable-baselines3==2.3.2",
+]
+dev = [
+  "pytest>=7.0",
+]
+
+[project.scripts]
+auv-train-td3 = "auv_depth_rl.cli.train_td3:main"
+auv-train-ppo = "auv_depth_rl.cli.train_ppo:main"
+auv-rollout = "auv_depth_rl.cli.rollout:main"
+auv-smoke-test = "auv_depth_rl.cli.smoke_test:main"
+auv-benchmark = "auv_depth_rl.cli.benchmark:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

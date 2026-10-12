@@ -1,4 +1,4 @@
-"""Shared helpers for minimal train_gpu evaluation and comparison scripts."""
+"""Artifact and rollout helpers shared by the public command-line tools."""
 
 from __future__ import annotations
 
@@ -16,24 +16,16 @@ import numpy as np
 D2R = math.pi / 180.0
 R2D = 1.0 / D2R
 
-TRAIN_GPU_ROOT = Path(__file__).resolve().parents[1]
-WORKSPACE_ROOT = TRAIN_GPU_ROOT.parent
-CATKIN_DOCKING_ROOT = WORKSPACE_ROOT
+PACKAGE_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = PACKAGE_ROOT.parents[1]
 LEGACY_DEPTH_DIR = Path(
     os.environ.get(
-        "TRAIN_GPU_LEGACY_DEPTH_DIR",
-        str(
-            WORKSPACE_ROOT
-            / "src"
-            / "multibeam_sonar_docking"
-            / "scripts"
-            / "3dauv_matlab"
-            / "depth_control"
-        ),
+        "AUV_RL_LEGACY_DEPTH_DIR",
+        str(PROJECT_ROOT / "external" / "ros_gazebo" / "depth_control"),
     )
 ).expanduser().resolve()
 TRAIN_RUNS_ROOT = Path(
-    os.environ.get("TRAIN_GPU_RUNS_ROOT", str(WORKSPACE_ROOT / "train_runs"))
+    os.environ.get("AUV_RL_RUNS_ROOT", str(PROJECT_ROOT / "runs"))
 ).expanduser().resolve()
 DEFAULT_PROP = 2.4
 DEFAULT_DT = 0.1
@@ -76,7 +68,6 @@ def resolve_model_prefix(explicit_prefix: str = "") -> str:
         return str(Path(explicit_prefix).expanduser().resolve())
 
     patterns = [
-        str(TRAIN_GPU_ROOT / "runs" / "**" / "td3_depth_final_actor.pt"),
         str(TRAIN_RUNS_ROOT / "**" / "td3_depth_final_actor.pt"),
         str(TRAIN_RUNS_ROOT / "**" / "td3_2_final_actor.pt"),
     ]
@@ -85,8 +76,7 @@ def resolve_model_prefix(explicit_prefix: str = "") -> str:
         candidates.extend(glob.glob(pattern, recursive=True))
     if not candidates:
         raise FileNotFoundError(
-            "No compatible TD3 actor checkpoint found under {} or {}".format(
-                TRAIN_GPU_ROOT / "runs",
+            "No compatible TD3 actor checkpoint found under {}".format(
                 TRAIN_RUNS_ROOT,
             )
         )

@@ -4,7 +4,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     MPLBACKEND=Agg \
-    PYTHONPATH=/workspace
+    PYTHONPATH=/workspace/src
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
@@ -20,10 +20,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /workspace
 
+COPY pyproject.toml README.md /workspace/
 COPY requirements-headless.txt /tmp/requirements-headless.txt
-COPY train_gpu /workspace/train_gpu
+COPY src /workspace/src
 
 RUN python -m pip install --upgrade pip && \
-    python -m pip install --no-cache-dir -r /tmp/requirements-headless.txt
+    python -m pip install --no-cache-dir -r /tmp/requirements-headless.txt && \
+    python -m pip install --no-cache-dir -e ".[ppo]"
 
 CMD ["bash"]

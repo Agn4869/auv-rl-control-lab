@@ -21,22 +21,18 @@ except Exception:  # pragma: no cover
     plt = None
 
 
-THIS_DIR = Path(__file__).resolve().parent
-TRAIN_GPU_ROOT = THIS_DIR.parent
-PACKAGE_PARENT = TRAIN_GPU_ROOT.parent
-if str(PACKAGE_PARENT) not in sys.path:
-    sys.path.insert(0, str(PACKAGE_PARENT))
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-from train_gpu.envs import DepthEnvConfig, DepthSingleEnv  # noqa: E402
-from train_gpu.scripts import ensure_dir  # noqa: E402
-from train_gpu.scripts import load_td3_actor  # noqa: E402
-from train_gpu.scripts import read_csv_rows  # noqa: E402
-from train_gpu.scripts import read_json  # noqa: E402
-from train_gpu.scripts import row_with_state  # noqa: E402
-from train_gpu.scripts import summarize_episode_rows  # noqa: E402
-from train_gpu.scripts import write_csv  # noqa: E402
-from train_gpu.scripts import write_json  # noqa: E402
-from train_gpu.scripts.rollout_depth_gpu import save_rollout_plot  # noqa: E402
+from auv_depth_rl.envs import DepthEnvConfig, DepthSingleEnv  # noqa: E402
+from auv_depth_rl.artifacts import ensure_dir  # noqa: E402
+from auv_depth_rl.artifacts import load_td3_actor  # noqa: E402
+from auv_depth_rl.artifacts import read_csv_rows  # noqa: E402
+from auv_depth_rl.artifacts import read_json  # noqa: E402
+from auv_depth_rl.artifacts import row_with_state  # noqa: E402
+from auv_depth_rl.artifacts import summarize_episode_rows  # noqa: E402
+from auv_depth_rl.artifacts import write_csv  # noqa: E402
+from auv_depth_rl.artifacts import write_json  # noqa: E402
+from auv_depth_rl.cli.rollout import save_rollout_plot  # noqa: E402
 
 
 STATE_KEYS = (

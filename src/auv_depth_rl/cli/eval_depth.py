@@ -8,21 +8,16 @@ from pathlib import Path
 import numpy as np
 
 
-THIS_DIR = Path(__file__).resolve().parent
-PACKAGE_ROOT = THIS_DIR.parent
-if str(PACKAGE_ROOT) not in sys.path:
-    sys.path.insert(0, str(PACKAGE_ROOT))
-
-from scripts import DEFAULT_PROP
-from scripts import LEGACY_DEPTH_DIR
-from scripts import ensure_dir
-from scripts import load_td3_actor
-from scripts import parse_float_csv
-from scripts import resolve_model_prefix
-from scripts import row_with_state
-from scripts import summarize_episode_rows
-from scripts import write_csv
-from scripts import write_json
+from auv_depth_rl.artifacts import DEFAULT_PROP
+from auv_depth_rl.artifacts import LEGACY_DEPTH_DIR
+from auv_depth_rl.artifacts import ensure_dir
+from auv_depth_rl.artifacts import load_td3_actor
+from auv_depth_rl.artifacts import parse_float_csv
+from auv_depth_rl.artifacts import resolve_model_prefix
+from auv_depth_rl.artifacts import row_with_state
+from auv_depth_rl.artifacts import summarize_episode_rows
+from auv_depth_rl.artifacts import write_csv
+from auv_depth_rl.artifacts import write_json
 
 
 def parse_args() -> argparse.Namespace:
@@ -50,7 +45,7 @@ def load_legacy_env_module():
     except Exception as exc:  # pragma: no cover - requires ROS runtime
         raise RuntimeError(
             "Failed to import the legacy Gazebo depth env from {}. "
-            "Source the ROS workspace or set TRAIN_GPU_LEGACY_DEPTH_DIR before running this evaluator.".format(
+            "Source the ROS workspace or set AUV_RL_LEGACY_DEPTH_DIR before running this evaluator.".format(
                 LEGACY_DEPTH_DIR
             )
         ) from exc
@@ -62,7 +57,7 @@ def init_ros_node() -> None:
     import rospy  # type: ignore
 
     if not rospy.core.is_initialized():
-        rospy.init_node("train_gpu_eval_depth", anonymous=True)
+        rospy.init_node("auv_rl_legacy_eval", anonymous=True)
 
 
 def build_env(args: argparse.Namespace):

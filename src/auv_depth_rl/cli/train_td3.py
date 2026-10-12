@@ -22,13 +22,9 @@ except Exception:  # pragma: no cover
     plt = None
 
 
-THIS_DIR = Path(__file__).resolve().parent
-TRAIN_GPU_ROOT = THIS_DIR.parent
-PACKAGE_PARENT = TRAIN_GPU_ROOT.parent
-if str(PACKAGE_PARENT) not in sys.path:
-    sys.path.insert(0, str(PACKAGE_PARENT))
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-from train_gpu.algorithms import (  # noqa: E402
+from auv_depth_rl.algorithms import (  # noqa: E402
     AdaptiveBCController,
     EliteEpisodeBuffer,
     ReplayBuffer,
@@ -36,9 +32,9 @@ from train_gpu.algorithms import (  # noqa: E402
     load_checkpoint,
     save_checkpoint,
 )
-from train_gpu.envs import DepthEnvConfig, DepthSingleEnv, DepthVectorEnv, stern_from_action  # noqa: E402
-from train_gpu.presets import format_available_presets, merged_preset_defaults  # noqa: E402
-from train_gpu.scripts import write_csv  # noqa: E402
+from auv_depth_rl.envs import DepthEnvConfig, DepthSingleEnv, DepthVectorEnv, stern_from_action  # noqa: E402
+from auv_depth_rl.presets import format_available_presets, merged_preset_defaults  # noqa: E402
+from auv_depth_rl.artifacts import write_csv  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -68,7 +64,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--random_rudder", type=int, default=0)
     parser.add_argument("--prop", type=float, default=2.4)
     parser.add_argument("--action_mode", choices=("stern_direct", "stern_rate"), default="stern_direct")
+    parser.add_argument("--action_ema_alpha", type=float, default=1.0)
     parser.add_argument("--stern_rate_limit_deg_s", type=float, default=10.0)
+    parser.add_argument("--reference_depth_rate_mps", type=float, default=0.0)
     parser.add_argument("--reset_initial_depth", type=float, default=0.0)
     parser.add_argument("--reset_initial_depth_jitter", type=float, default=0.0)
     parser.add_argument("--reset_initial_u", type=float, default=0.0)
@@ -87,10 +85,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--policy_noise", type=float, default=0.25)
     parser.add_argument("--noise_clip", type=float, default=0.25)
     parser.add_argument("--policy_freq", type=int, default=2)
+    parser.add_argument("--actor_lr", type=float, default=3e-4)
+    parser.add_argument("--critic_lr", type=float, default=3e-4)
     parser.add_argument("--replay_size", type=int, default=200000)
     parser.add_argument("--train_updates_per_step", type=int, default=1)
-    parser.add_argument("--output_dir", default=str(TRAIN_GPU_ROOT / "runs" / "depth_td3"))
+    parser.add_argument("--output_dir", default=str(PROJECT_ROOT / "runs" / "depth_td3"))
     parser.add_argument("--load_model", default="")
+    parser.add_argument("--load_checkpoint", default="")
     parser.add_argument("--save_model", action="store_true")
     parser.add_argument("--enable_proximity_reward", type=int, default=1)
     parser.add_argument("--proximity_reward_mode", choices=("continuous_dual", "tiered"), default="continuous_dual")
@@ -180,6 +181,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--best_tail_mean_abs_depth_rate_max", type=float, default=0.05)
     parser.add_argument("--best_tail_mean_abs_pitch_deg_max", type=float, default=6.0)
     parser.add_argument("--best_tail_mean_abs_stern_deg_max", type=float, default=3.0)
+    parser.add_argument("--best_require_first_hit", type=int, default=0)
+    parser.add_argument("--best_require_terminal_success", type=int, default=0)
     parser.add_argument("--gpu_anchor_tail_band_min_steps", type=int, default=24)
     parser.add_argument("--gpu_anchor_tail_mean_abs_depth_error_max", type=float, default=0.2)
     parser.add_argument("--gpu_anchor_tail_mean_abs_depth_rate_max", type=float, default=0.06)
@@ -407,8 +410,26 @@ def is_better_eval(
     target_depth: float,
     args: argparse.Namespace,
 ) -> bool:
+    if bool(args.best_require_terminal_success) and not eval_result_has_terminal_success(candidate):
+        return False
+
+    if bool(args.best_require_first_hit) and not eval_result_has_first_hit(candidate):
+        return False
+
     if incumbent is None:
         return True
+
+    if bool(args.best_require_terminal_success):
+        candidate_terminal_success = eval_result_has_terminal_success(candidate)
+        incumbent_terminal_success = eval_result_has_terminal_success(incumbent)
+        if candidate_terminal_success != incumbent_terminal_success:
+            return candidate_terminal_success
+
+    if bool(args.best_require_first_hit):
+        candidate_first_hit = eval_result_has_first_hit(candidate)
+        incumbent_first_hit = eval_result_has_first_hit(incumbent)
+        if candidate_first_hit != incumbent_first_hit:
+            return candidate_first_hit
 
     candidate_stable = eval_tail_is_stable(
         candidate,
@@ -526,6 +547,14 @@ def eval_tail_is_stable(
     )
 
 
+def eval_result_has_first_hit(result: dict[str, object]) -> bool:
+    return int(result.get("first_hit_step", -1)) >= 0
+
+
+def eval_result_has_terminal_success(result: dict[str, object]) -> bool:
+    return int(result.get("terminal_code", 0)) == 1
+
+
 def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
     return DepthEnvConfig(
         prop=float(args.prop),
@@ -534,7 +563,9 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
         max_target_depth=float(args.max_target_depth),
         random_rudder=bool(args.random_rudder),
         action_mode=str(args.action_mode),
+        action_ema_alpha=float(args.action_ema_alpha),
         stern_rate_limit_deg_s=float(args.stern_rate_limit_deg_s),
+        reference_depth_rate_mps=float(args.reference_depth_rate_mps),
         max_steps=int(args.max_steps),
         reset_initial_depth=float(args.reset_initial_depth),
         reset_initial_depth_jitter=float(args.reset_initial_depth_jitter),
@@ -639,6 +670,8 @@ def main() -> None:
         policy_noise=args.policy_noise,
         noise_clip=args.noise_clip,
         policy_freq=args.policy_freq,
+        actor_lr=args.actor_lr,
+        critic_lr=args.critic_lr,
     )
     if args.load_model:
         policy.load(str(Path(args.load_model).resolve()))
@@ -675,6 +708,26 @@ def main() -> None:
     rollback_count = 0
     bad_state_streak = 0
     bad_recovery_count = 0
+    loaded_checkpoint_path = ""
+    loaded_checkpoint_extra_state: dict[str, object] = {}
+
+    if args.load_checkpoint:
+        loaded_checkpoint_path = str(Path(args.load_checkpoint).resolve())
+        checkpoint_payload = load_checkpoint(loaded_checkpoint_path, policy, replay_buffer, map_location=args.device)
+        loaded_checkpoint_extra_state = dict(checkpoint_payload.get("extra_state", {}) or {})
+        elite_payload = loaded_checkpoint_extra_state.get("elite_buffer")
+        if elite_payload:
+            elite_buffer.load_state_dict(elite_payload)
+        bc_payload = loaded_checkpoint_extra_state.get("bc_controller")
+        if bc_payload:
+            bc_controller.load_state_dict(bc_payload)
+        if "current_expl_noise" in loaded_checkpoint_extra_state:
+            current_expl_noise = float(loaded_checkpoint_extra_state["current_expl_noise"])
+        policy.set_lambda_bc(bc_controller.lambda_value)
+        for group in policy.actor_optimizer.param_groups:
+            group["lr"] = float(args.actor_lr)
+        for group in policy.critic_optimizer.param_groups:
+            group["lr"] = float(args.critic_lr)
 
     eval_interval = max(int(args.eval_interval), 0)
     eval_steps = max(int(args.eval_max_steps), 1)
@@ -696,6 +749,19 @@ def main() -> None:
     lambda_bc_freeze_until = 0
     recent_replay_added_since_anchor = 0
     anchor_replay_size = 0
+    if loaded_checkpoint_extra_state:
+        if loaded_checkpoint_extra_state.get("best_eval") is not None:
+            best_eval = dict(loaded_checkpoint_extra_state["best_eval"])
+        if loaded_checkpoint_extra_state.get("best_success") is not None:
+            best_success_eval_result = dict(loaded_checkpoint_extra_state["best_success"])
+        if loaded_checkpoint_extra_state.get("hard_anchor_eval") is not None:
+            hard_anchor_eval_result = dict(loaded_checkpoint_extra_state["hard_anchor_eval"])
+        hard_anchor_degrade_streak = int(loaded_checkpoint_extra_state.get("hard_anchor_degrade_streak", 0))
+        lambda_bc_freeze_until = int(loaded_checkpoint_extra_state.get("lambda_bc_freeze_until", 0))
+        recent_replay_added_since_anchor = int(
+            loaded_checkpoint_extra_state.get("recent_replay_added_since_anchor", 0)
+        )
+        anchor_replay_size = int(loaded_checkpoint_extra_state.get("anchor_replay_size", 0))
     next_eval_step = eval_interval if eval_interval > 0 else None
 
     eval_env = None
@@ -1003,6 +1069,10 @@ def main() -> None:
         return result
 
     def eval_result_is_success(result: dict[str, object]) -> bool:
+        if bool(args.best_require_terminal_success) and not eval_result_has_terminal_success(result):
+            return False
+        if bool(args.best_require_first_hit) and not eval_result_has_first_hit(result):
+            return False
         return bool(result["final_depth_in_band"]) and eval_tail_is_stable(
             result,
             tail_band_min_steps=int(args.best_tail_band_min_steps),
@@ -1074,6 +1144,8 @@ def main() -> None:
                     "tail_mean_abs_depth_rate_max": float(args.best_tail_mean_abs_depth_rate_max),
                     "tail_mean_abs_pitch_deg_max": float(args.best_tail_mean_abs_pitch_deg_max),
                     "tail_mean_abs_stern_deg_max": float(args.best_tail_mean_abs_stern_deg_max),
+                    "require_first_hit": bool(args.best_require_first_hit),
+                    "require_terminal_success": bool(args.best_require_terminal_success),
                     "eval_max_steps": eval_steps,
                     "reset_initial_depth": float(args.eval_reset_initial_depth),
                     "reset_initial_u": float(args.eval_reset_initial_u),
@@ -1295,8 +1367,8 @@ def main() -> None:
             save_json(
                 best_eval_summary_path,
                 {
-                    "criteria": {
-                        "mode": "noearly",
+                "criteria": {
+                    "mode": "noearly",
                     "final_depth_min": float(args.best_final_depth_min),
                     "final_depth_max": float(args.best_final_depth_max),
                     "tail_window": int(args.eval_tail_window),
@@ -1305,10 +1377,12 @@ def main() -> None:
                     "tail_mean_abs_depth_rate_max": float(args.best_tail_mean_abs_depth_rate_max),
                     "tail_mean_abs_pitch_deg_max": float(args.best_tail_mean_abs_pitch_deg_max),
                     "tail_mean_abs_stern_deg_max": float(args.best_tail_mean_abs_stern_deg_max),
+                    "require_first_hit": bool(args.best_require_first_hit),
+                    "require_terminal_success": bool(args.best_require_terminal_success),
                     "eval_max_steps": eval_steps,
                     "reset_initial_depth": float(args.eval_reset_initial_depth),
                     "reset_initial_u": float(args.eval_reset_initial_u),
-                    },
+                },
                     "best_eval": best_eval,
                     "best_model_prefix": best_model_prefix,
                     "best_checkpoint_path": str(best_checkpoint_path),
@@ -1829,6 +1903,7 @@ def main() -> None:
         "device": args.device,
         "num_envs": args.num_envs,
         "total_steps": global_steps,
+        "loaded_checkpoint_path": loaded_checkpoint_path,
         "steps_per_second": steps_per_second,
         "mean_recent_reward": float(np.mean(reward_trace[-10:])) if reward_trace else 0.0,
         "output_dir": str(output_dir),

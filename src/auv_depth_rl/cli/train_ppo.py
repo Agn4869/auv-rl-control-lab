@@ -14,11 +14,7 @@ from typing import Any
 import numpy as np
 import torch
 
-THIS_DIR = Path(__file__).resolve().parent
-TRAIN_GPU_ROOT = THIS_DIR.parent
-PACKAGE_PARENT = TRAIN_GPU_ROOT.parent
-if str(PACKAGE_PARENT) not in sys.path:
-    sys.path.insert(0, str(PACKAGE_PARENT))
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 try:
     import gymnasium as gym
@@ -28,14 +24,14 @@ try:
     from stable_baselines3.common.vec_env import VecEnv
 except Exception as exc:  # pragma: no cover
     raise RuntimeError(
-        "train_ppo_baseline.py requires gymnasium and stable-baselines3. "
+        "train_ppo.py requires gymnasium and stable-baselines3. "
         "Install requirements-headless.txt into the active environment first."
     ) from exc
 
-from train_gpu.envs import DepthSingleEnv, DepthVectorEnv, stern_from_action  # noqa: E402
-from train_gpu.presets import format_available_presets, merged_preset_defaults  # noqa: E402
-from train_gpu.scripts import summarize_episode_rows, write_csv, write_json  # noqa: E402
-from train_gpu.scripts.train_depth_gpu import build_env_config  # noqa: E402
+from auv_depth_rl.envs import DepthSingleEnv, DepthVectorEnv, stern_from_action  # noqa: E402
+from auv_depth_rl.presets import format_available_presets, merged_preset_defaults  # noqa: E402
+from auv_depth_rl.artifacts import summarize_episode_rows, write_csv, write_json  # noqa: E402
+from auv_depth_rl.cli.train_td3 import build_env_config  # noqa: E402
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -69,7 +65,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--ent_coef", type=float, default=0.0)
     parser.add_argument("--vf_coef", type=float, default=0.5)
     parser.add_argument("--max_grad_norm", type=float, default=0.5)
-    parser.add_argument("--output_dir", default=str(TRAIN_GPU_ROOT / "runs" / "depth_ppo"))
+    parser.add_argument("--output_dir", default=str(PROJECT_ROOT / "runs" / "depth_ppo"))
+    parser.add_argument("--load_model", default="")
     parser.add_argument("--save_model", action="store_true")
     parser.add_argument("--eval_interval", type=int, default=8192)
     parser.add_argument("--eval_rollout_steps", type=int, default=240)
@@ -80,7 +77,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--random_rudder", type=int, default=0)
     parser.add_argument("--prop", type=float, default=2.4)
     parser.add_argument("--action_mode", choices=("stern_direct", "stern_rate"), default="stern_direct")
+    parser.add_argument("--action_ema_alpha", type=float, default=1.0)
     parser.add_argument("--stern_rate_limit_deg_s", type=float, default=10.0)
+    parser.add_argument("--reference_depth_rate_mps", type=float, default=0.0)
     parser.add_argument("--max_steps", type=int, default=320)
     parser.add_argument("--reset_initial_depth", type=float, default=0.0)
     parser.add_argument("--reset_initial_depth_jitter", type=float, default=0.0)
@@ -551,6 +550,8 @@ def main() -> None:
         verbose=1,
         policy_kwargs={"net_arch": dict(pi=[256, 256], vf=[256, 256])},
     )
+    if str(args.load_model).strip():
+        model = PPO.load(str(Path(args.load_model).resolve()), env=vec_env, device=str(args.device))
 
     callbacks = []
     eval_callback = None

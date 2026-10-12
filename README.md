@@ -1,58 +1,97 @@
-# Headless Training Docker
+# AUV RL Control Lab
 
-For a fuller Chinese project guide covering current capabilities, reward design, experiment lessons, and the suggested development roadmap, see:
+Simulation, classical control, and reinforcement learning for AUV depth control.
 
-- `train_gpu/docs/project_guide_zh.md`
+This repository is the public research core of the project. It contains a headless Torch-based AUV environment, TD3/PPO training tools, and portable PD/ADRC controller baselines. Hardware drivers, serial links, MAVLink integration, ROS/Gazebo workspaces, real-vessel logs, and actuator deployment code are intentionally excluded.
 
-This setup is for the `train_gpu` headless stack only. It copies the root `train_gpu/` package, but it excludes the legacy ROS/Gazebo evaluator and cache directories.
+## What is included
 
-## Build
+- Simplified six-DOF AUV dynamics implemented with Torch.
+- Single-environment and vectorized depth-control environments.
+- Custom TD3 with replay, elite-episode sampling, behavior-cloning guidance, and checkpoint recovery.
+- PPO baseline under the same environment and benchmark contract.
+- Portable normalized PD and ADRC baselines.
+- Manual and policy rollout artifacts: CSV trajectories, JSON summaries, and plots.
+- CPU/GPU Docker definitions for the headless path.
 
-CPU:
+## Layout
 
-```bash
-docker build -f Dockerfile.cpu -t wanghr-rl-headless-cpu .
+```text
+src/auv_depth_rl/
+├── algorithms/       TD3 and replay components
+├── controllers/      PD and ADRC baselines
+├── envs/             dynamics, observations, reward, and environments
+├── cli/              training, rollout, benchmark, and smoke commands
+├── artifacts.py      artifact and evaluation helpers
+└── presets.py        task and runtime presets
+
+docs/                 design notes and selected experiment history
+scripts/              optional research helpers
+runs/                 local outputs; ignored by Git
 ```
 
-GPU:
+## Install
+
+Create a clean Python environment, install a Torch build suitable for the machine, then install the package:
 
 ```bash
-docker build -f Dockerfile.gpu -t wanghr-rl-headless-gpu .
+python -m pip install -e .[ppo]
 ```
 
-## Run
+For GPU machines, install the matching CUDA-enabled Torch wheel before the editable install. The project does not select a CUDA build automatically.
 
-The image is self-contained for normal use.
+## Quick checks
 
-CPU example:
+List available task and runtime presets:
 
 ```bash
-docker run --rm -it \
-  wanghr-rl-headless-cpu \
-  python -m train_gpu.scripts.train_depth_gpu --device cpu
+auv-train-td3 --list_presets
 ```
 
-GPU example:
+Run the small end-to-end CPU check:
 
 ```bash
-docker run --rm -it --gpus all \
-  wanghr-rl-headless-gpu \
-  python -m train_gpu.scripts.train_depth_gpu --device cuda
+auv-smoke-test --device cpu --output_dir runs/smoke_test
 ```
 
-`rollout_depth_gpu.py` works the same way. `eval_depth_gpu.py` is legacy ROS/Gazebo and is intentionally outside this image.
-
-## Local Smoke Test
-
-If you want to verify the headless stack without Docker, run:
+Run a short manual rollout:
 
 ```bash
-python -m train_gpu.scripts.smoke_test_headless --device cpu
+auv-rollout --mode manual --steps 20 --device cpu --output_dir runs/manual_smoke
 ```
 
-This performs a minimal CPU training run and a manual rollout, then writes artifacts under `train_gpu/runs/smoke_test/`.
+Run TD3 training:
 
-## Notes
+```bash
+auv-train-td3 \
+  --task_preset stage1_reach_v1 \
+  --runtime_preset debug_fast_v1 \
+  --device cpu \
+  --output_dir runs/td3_debug
+```
 
-- `train_gpu` is self-contained for headless training and rollout.
-- `eval_depth_gpu.py` still depends on the external ROS/Gazebo workspace and `TRAIN_GPU_LEGACY_DEPTH_DIR` when used outside that environment.
+Run the PPO/TD3 comparison:
+
+```bash
+auv-benchmark \
+  --task_preset stage1_reach_v1 \
+  --td3_runtime_preset debug_fast_v1 \
+  --ppo_runtime_preset debug_fast_v1 \
+  --rollout_steps 64 \
+  --output_dir runs/benchmark_debug
+```
+
+## Controller boundary
+
+The ADRC implementation is a portable mathematical baseline inspired by the field depth-control design. It returns a normalized stern command for simulation. It does not contain sensor calibration, serial communication, MAVLink, GPIO/PWM, or real-vehicle safety logic. The simulator's depth, pitch, stern-angle, and `b0` sign conventions must be validated before using ADRC results as a comparison baseline.
+
+## Current limitations
+
+- The headless dynamics are a research model, not a validated vehicle model.
+- The legacy ROS/Gazebo evaluator remains an optional external integration and is not part of the default package.
+- Checkpoints and experiment outputs are intentionally not versioned.
+- Live hardware deployment is outside the scope of this repository.
+
+## Name
+
+Repository name: `auv-rl-control-lab`.

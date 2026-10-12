@@ -17,6 +17,13 @@ def resolve_device(device: Optional[Any] = None) -> torch.device:
     return torch.device(device)
 
 
+def _torch_load_compat(path: Any, *, map_location: Any) -> Any:
+    try:
+        return torch.load(path, map_location=map_location, weights_only=False)
+    except TypeError:  # pragma: no cover - older torch versions
+        return torch.load(path, map_location=map_location)
+
+
 def _ensure_action_scale(value: Any, action_dim: int) -> np.ndarray:
     array = np.asarray(value, dtype=np.float32).reshape(-1)
     if array.size == 1:
@@ -843,10 +850,10 @@ class TD3:
         prefix_path = Path(prefix)
 
         self.critic.load_state_dict(
-            torch.load(str(prefix_path) + "_critic.pt", map_location=self.device)
+            _torch_load_compat(str(prefix_path) + "_critic.pt", map_location=self.device)
         )
         self.critic_optimizer.load_state_dict(
-            torch.load(
+            _torch_load_compat(
                 str(prefix_path) + "_critic_optimizer.pt",
                 map_location=self.device,
             )
@@ -854,10 +861,10 @@ class TD3:
         self.critic_target = copy.deepcopy(self.critic)
 
         self.actor.load_state_dict(
-            torch.load(str(prefix_path) + "_actor.pt", map_location=self.device)
+            _torch_load_compat(str(prefix_path) + "_actor.pt", map_location=self.device)
         )
         self.actor_optimizer.load_state_dict(
-            torch.load(
+            _torch_load_compat(
                 str(prefix_path) + "_actor_optimizer.pt",
                 map_location=self.device,
             )
@@ -866,7 +873,7 @@ class TD3:
 
         meta_path = Path(str(prefix_path) + "_meta.pt")
         if meta_path.exists():
-            payload = torch.load(meta_path, map_location=self.device)
+            payload = _torch_load_compat(meta_path, map_location=self.device)
             self._restore_config(payload)
             self.total_it = int(payload.get("total_it", 0))
 
@@ -899,10 +906,7 @@ def load_checkpoint(
     map_location: Optional[Any] = None,
 ) -> Dict[str, Any]:
     checkpoint_path = Path(path)
-    payload = torch.load(
-        checkpoint_path,
-        map_location=resolve_device(map_location or policy.device),
-    )
+    payload = _torch_load_compat(checkpoint_path, map_location=resolve_device(map_location or policy.device))
     policy.load_state_dict(payload["policy"])
     if replay_buffer is not None and payload.get("replay_buffer") is not None:
         replay_buffer.load_state_dict(payload["replay_buffer"])

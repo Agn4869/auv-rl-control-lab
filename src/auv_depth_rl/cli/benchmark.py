@@ -11,21 +11,18 @@ from typing import Any
 import numpy as np
 
 
-THIS_DIR = Path(__file__).resolve().parent
-TRAIN_GPU_ROOT = THIS_DIR.parent
-PACKAGE_PARENT = TRAIN_GPU_ROOT.parent
-if str(PACKAGE_PARENT) not in sys.path:
-    sys.path.insert(0, str(PACKAGE_PARENT))
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-from train_gpu.presets import format_available_presets  # noqa: E402
-from train_gpu.scripts import read_csv_rows  # noqa: E402
-from train_gpu.scripts import read_json  # noqa: E402
-from train_gpu.scripts import write_json  # noqa: E402
+from auv_depth_rl.presets import format_available_presets  # noqa: E402
+from auv_depth_rl.artifacts import read_csv_rows  # noqa: E402
+from auv_depth_rl.artifacts import read_json  # noqa: E402
+from auv_depth_rl.artifacts import write_json  # noqa: E402
 
 
 ROLLOUT_ENV_KEYS = (
     "prop",
     "action_mode",
+    "action_ema_alpha",
     "stern_rate_limit_deg_s",
     "fixed_target_depth",
     "random_rudder",
@@ -464,7 +461,8 @@ def build_td3_rollout_command(
 
     command = [
         str(python_exe),
-        str(TRAIN_GPU_ROOT / "scripts" / "rollout_depth_gpu.py"),
+        "-m",
+        "auv_depth_rl.cli.rollout",
         "--mode",
         "policy",
         "--model_prefix",
@@ -573,7 +571,8 @@ def main() -> None:
     shared_override_args = parse_override_items(list(args.shared_set))
     td3_command = [
         str(args.python_exe),
-        str(TRAIN_GPU_ROOT / "scripts" / "train_depth_gpu.py"),
+        "-m",
+        "auv_depth_rl.cli.train_td3",
         "--task_preset",
         str(args.task_preset),
         "--runtime_preset",
@@ -589,7 +588,8 @@ def main() -> None:
 
     ppo_command = [
         str(args.python_exe),
-        str(TRAIN_GPU_ROOT / "scripts" / "train_ppo_baseline.py"),
+        "-m",
+        "auv_depth_rl.cli.train_ppo",
         "--task_preset",
         str(args.task_preset),
         "--runtime_preset",
@@ -603,8 +603,8 @@ def main() -> None:
     ppo_command.extend(shared_override_args)
     ppo_command.extend(parse_override_items(list(args.ppo_set)))
 
-    run_command(td3_command, cwd=PACKAGE_PARENT, log_path=output_dir / "logs" / "td3_train.log")
-    run_command(ppo_command, cwd=PACKAGE_PARENT, log_path=output_dir / "logs" / "ppo_train.log")
+    run_command(td3_command, cwd=PROJECT_ROOT, log_path=output_dir / "logs" / "td3_train.log")
+    run_command(ppo_command, cwd=PROJECT_ROOT, log_path=output_dir / "logs" / "ppo_train.log")
 
     td3_train_summary = read_json(td3_run_dir / "train_summary.json")
     ppo_train_summary = read_json(ppo_run_dir / "train_summary.json")
@@ -616,7 +616,7 @@ def main() -> None:
         rollout_steps=int(args.rollout_steps),
         selection_mode=str(args.selection_mode),
     )
-    run_command(td3_rollout_command, cwd=PACKAGE_PARENT, log_path=output_dir / "logs" / "td3_rollout.log")
+    run_command(td3_rollout_command, cwd=PROJECT_ROOT, log_path=output_dir / "logs" / "td3_rollout.log")
 
     td3_rollout_summary_path = td3_rollout_dir / "summary.json"
     td3_rollout_trajectory_path = td3_rollout_dir / "trajectory.csv"

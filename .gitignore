@@ -1,11 +1,28 @@
+# Python caches
 __pycache__/
-*.pyc
+*.py[cod]
 *.pyo
 *.pyd
 .pytest_cache/
 .mypy_cache/
+.ruff_cache/
 
+# Local experiment outputs
+runs/
 train_gpu/runs/
+train_runs/
+*.pt
+*.pth
+*.npz
+*.npy
+*.csv
+*.log
 
+# Build and packaging outputs
+build/
+dist/
+*.egg-info/
+
+# OS files
 .DS_Store
 Thumbs.db

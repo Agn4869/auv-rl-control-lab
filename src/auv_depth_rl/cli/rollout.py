@@ -18,21 +18,17 @@ except Exception:  # pragma: no cover
     plt = None
 
 
-THIS_DIR = Path(__file__).resolve().parent
-TRAIN_GPU_ROOT = THIS_DIR.parent
-PACKAGE_PARENT = TRAIN_GPU_ROOT.parent
-if str(PACKAGE_PARENT) not in sys.path:
-    sys.path.insert(0, str(PACKAGE_PARENT))
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
-from train_gpu.envs import DepthEnvConfig, DepthSingleEnv, stern_from_action  # noqa: E402
-from train_gpu.scripts import ensure_dir  # noqa: E402
-from train_gpu.scripts import load_td3_actor  # noqa: E402
-from train_gpu.scripts import parse_float_csv  # noqa: E402
-from train_gpu.scripts import resolve_model_prefix  # noqa: E402
-from train_gpu.scripts import row_with_state  # noqa: E402
-from train_gpu.scripts import summarize_episode_rows  # noqa: E402
-from train_gpu.scripts import write_csv  # noqa: E402
-from train_gpu.scripts import write_json  # noqa: E402
+from auv_depth_rl.envs import DepthEnvConfig, DepthSingleEnv, stern_from_action  # noqa: E402
+from auv_depth_rl.artifacts import ensure_dir  # noqa: E402
+from auv_depth_rl.artifacts import load_td3_actor  # noqa: E402
+from auv_depth_rl.artifacts import parse_float_csv  # noqa: E402
+from auv_depth_rl.artifacts import resolve_model_prefix  # noqa: E402
+from auv_depth_rl.artifacts import row_with_state  # noqa: E402
+from auv_depth_rl.artifacts import summarize_episode_rows  # noqa: E402
+from auv_depth_rl.artifacts import write_csv  # noqa: E402
+from auv_depth_rl.artifacts import write_json  # noqa: E402
 
 
 STATE_KEYS = (
@@ -66,7 +62,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--fixed_aim_depth", type=float, default=8.0)
     parser.add_argument("--prop", type=float, default=2.4)
     parser.add_argument("--action_mode", choices=("stern_direct", "stern_rate"), default="stern_direct")
+    parser.add_argument("--action_ema_alpha", type=float, default=1.0)
     parser.add_argument("--stern_rate_limit_deg_s", type=float, default=10.0)
+    parser.add_argument("--reference_depth_rate_mps", type=float, default=0.0)
+    parser.add_argument("--residual_pd_switch_band", type=float, default=0.0)
+    parser.add_argument("--residual_pd_depth_gain", type=float, default=1.6)
+    parser.add_argument("--residual_pd_pitch_gain", type=float, default=4.0)
+    parser.add_argument("--residual_pd_q_gain", type=float, default=1.0)
+    parser.add_argument("--residual_pd_w_gain", type=float, default=0.0)
     parser.add_argument("--random_rudder", type=int, default=0)
     parser.add_argument("--reset_initial_depth", type=float, default=0.0)
     parser.add_argument("--reset_initial_depth_jitter", type=float, default=0.0)
@@ -166,7 +169,9 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
     return DepthEnvConfig(
         prop=float(args.prop),
         action_mode=str(args.action_mode),
+        action_ema_alpha=float(args.action_ema_alpha),
         stern_rate_limit_deg_s=float(args.stern_rate_limit_deg_s),
+        reference_depth_rate_mps=float(args.reference_depth_rate_mps),
         fixed_target_depth=float(args.fixed_aim_depth),
         max_steps=int(args.max_steps),
         random_rudder=bool(args.random_rudder),
@@ -286,6 +291,9 @@ def run_episode(
         )
     ]
     rows[0]["terminal_code"] = 0
+    rows[0]["reference_depth"] = float(env.reference_depth.item())
+    rows[0]["reference_gap"] = float(abs(env.aim_depth - float(env.reference_depth.item())))
+    rows[0]["reference_reached"] = bool(rows[0]["reference_gap"] <= float(env.config.success_depth_threshold))
 
     for step_idx in range(1, steps + 1):
         action = float(np.clip(action_fn(state, step_idx - 1), -1.0, 1.0))
@@ -308,6 +316,9 @@ def run_episode(
             )
         )
         rows[-1]["terminal_code"] = int(info.get("terminal_code", 0))
+        rows[-1]["reference_depth"] = float(info.get("reference_depth", env.reference_depth))
+        rows[-1]["reference_gap"] = float(info.get("reference_gap", abs(env.aim_depth - float(env.reference_depth.item()))))
+        rows[-1]["reference_reached"] = bool(info.get("reference_reached", rows[-1]["reference_gap"] <= float(env.config.success_depth_threshold)))
         if done:
             break
 
@@ -410,6 +421,7 @@ def main() -> None:
         "mode": args.mode,
         "device": args.device,
         "fixed_aim_depth": float(args.fixed_aim_depth),
+        "reference_depth_rate_mps": float(args.reference_depth_rate_mps),
         "steps_requested": int(args.steps),
         "episodes": {},
     }
@@ -432,12 +444,35 @@ def main() -> None:
     else:
         model_prefix = resolve_model_prefix(args.model_prefix)
         select_action = load_td3_actor(model_prefix=model_prefix, device=args.device)
+        residual_band = max(float(args.residual_pd_switch_band), 0.0)
+
+        def wrapped_action_fn(state: np.ndarray, _idx: int) -> float:
+            policy_action = float(select_action(state))
+            if residual_band <= 0.0:
+                return policy_action
+            depth_error = float(state[0]) * float(config.depth_limit)
+            abs_depth_error = abs(depth_error)
+            if abs_depth_error >= residual_band:
+                return policy_action
+            mix = abs_depth_error / residual_band
+            pitch_deg = float(state[1]) * float(config.pitch_limit_deg)
+            w_value = float(state[4]) * float(config.w_limit)
+            q_rad_s = float(state[6]) * float(config.q_limit)
+            pd_action = (
+                float(args.residual_pd_depth_gain) * depth_error
+                + float(args.residual_pd_pitch_gain) * pitch_deg
+                + float(args.residual_pd_q_gain) * q_rad_s
+                + float(args.residual_pd_w_gain) * w_value
+            )
+            pd_action = float(np.clip(pd_action, -1.0, 1.0))
+            return float(mix * policy_action + (1.0 - mix) * pd_action)
+
         label = "policy_eval"
         rows = run_episode(
             env,
             label=label,
             steps=args.steps,
-            action_fn=lambda state, _idx: select_action(state),
+            action_fn=wrapped_action_fn,
         )
         grouped_rows[label] = rows
         summary["model_prefix"] = model_prefix
