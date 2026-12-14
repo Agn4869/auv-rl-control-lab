@@ -53,7 +53,7 @@ def tensor_to_numpy(value) -> np.ndarray:
     return np.asarray(value, dtype=np.float32)
 
 
-def parse_args() -> argparse.Namespace:
+def parse_args(argv=None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Run a minimal headless DepthSingleEnv rollout and save trajectory artifacts."
     )
@@ -162,7 +162,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--reward_brake_wrong_sign_coeff", type=float, default=0.05)
     parser.add_argument("--reward_brake_depth_rate_threshold", type=float, default=0.02)
     parser.add_argument("--output_dir", required=True)
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
 def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
@@ -291,6 +291,7 @@ def run_episode(
         )
     ]
     rows[0]["terminal_code"] = 0
+    rows[0]["end_reason"] = ""
     rows[0]["reference_depth"] = float(env.reference_depth.item())
     rows[0]["reference_gap"] = float(abs(env.aim_depth - float(env.reference_depth.item())))
     rows[0]["reference_reached"] = bool(rows[0]["reference_gap"] <= float(env.config.success_depth_threshold))
@@ -319,8 +320,16 @@ def run_episode(
         rows[-1]["reference_depth"] = float(info.get("reference_depth", env.reference_depth))
         rows[-1]["reference_gap"] = float(info.get("reference_gap", abs(env.aim_depth - float(env.reference_depth.item()))))
         rows[-1]["reference_reached"] = bool(info.get("reference_reached", rows[-1]["reference_gap"] <= float(env.config.success_depth_threshold)))
+        rows[-1]["end_reason"] = ""
         if done:
+            for flag in ("invalid_state", "unsafe_depth", "success_hold", "timeout"):
+                if info.get(flag):
+                    rows[-1]["end_reason"] = flag
+                    break
             break
+
+    if not rows[-1]["end_reason"]:
+        rows[-1]["end_reason"] = "rollout_limit"
 
     return rows
 
@@ -412,16 +421,19 @@ def save_rollout_plot(
 
 def main() -> None:
     args = parse_args()
+    run(args, build_env_config(args))
+
+
+def run(args: argparse.Namespace, config: DepthEnvConfig) -> None:
     output_dir = ensure_dir(args.output_dir)
-    config = build_env_config(args)
     env = DepthSingleEnv(config=config, device=args.device)
 
     grouped_rows: dict[str, list[dict[str, float | int | str]]] = {}
     summary: dict[str, object] = {
         "mode": args.mode,
         "device": args.device,
-        "fixed_aim_depth": float(args.fixed_aim_depth),
-        "reference_depth_rate_mps": float(args.reference_depth_rate_mps),
+        "fixed_aim_depth": config.fixed_target_depth,
+        "reference_depth_rate_mps": float(config.reference_depth_rate_mps),
         "steps_requested": int(args.steps),
         "episodes": {},
     }
@@ -478,6 +490,9 @@ def main() -> None:
         summary["model_prefix"] = model_prefix
         summary["episodes"][label] = summarize_episode_rows(rows)
 
+    for label, rows in grouped_rows.items():
+        summary["episodes"][label]["end_reason"] = rows[-1]["end_reason"]
+
     trajectory_rows = [row for rows in grouped_rows.values() for row in rows]
     trajectory_path = output_dir / "trajectory.csv"
     summary_path = output_dir / "summary.json"
@@ -488,7 +503,7 @@ def main() -> None:
         output_dir=output_dir,
         rows=trajectory_rows,
         summary=summary,
-        success_depth_threshold=float(args.success_depth_threshold),
+        success_depth_threshold=float(config.success_depth_threshold),
     )
 
     print("Rollout mode:", args.mode)

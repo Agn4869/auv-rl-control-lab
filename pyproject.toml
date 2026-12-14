@@ -32,3 +32,6 @@ auv-benchmark = "auv_depth_rl.cli.benchmark:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[project.entry-points."marinerobolab.tasks"]
+MarineRoboLab-AUV-Depth-v0 = "auv_depth_rl.marinerobolab:DEPTH"

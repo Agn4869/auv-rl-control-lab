@@ -652,8 +652,8 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
     )
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     set_seed(args.seed)

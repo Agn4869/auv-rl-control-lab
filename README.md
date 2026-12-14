@@ -4,6 +4,22 @@ Simulation, classical control, and reinforcement learning for AUV depth control.
 
 This repository is the public research core of the project. It contains a headless Torch-based AUV environment, TD3/PPO training tools, and portable PD/ADRC controller baselines. Hardware drivers, serial links, MAVLink integration, ROS/Gazebo workspaces, real-vessel logs, and actuator deployment code are intentionally excluded.
 
+## MarineRoboLab task plugin
+
+This repository is the first external task for [MarineRoboLab](https://github.com/Agn4869/MarineRoboLab). The standalone commands below still work without the framework. To use the plugin, install both repositories in the same Python 3.10+ environment. Run from the directory containing both checkouts.
+
+```bash
+python -m pip install -e ./MarineRoboLab -e ./auv-rl-control-lab
+marinerobolab list-envs
+python auv-rl-control-lab/examples/marinerobolab_depth.py
+marinerobolab train MarineRoboLab-AUV-Depth-v0 --output_dir runs/auv-td3
+marinerobolab play MarineRoboLab-AUV-Depth-v0 --run runs/auv-td3 --output_dir runs/auv-play
+```
+
+The [plugin](src/auv_depth_rl/marinerobolab.py) adapts DepthSingleEnv to a five-value step and delegates training to the existing vectorized TD3 implementation. The PD example checks a 3 m target with the stage1_reach_v1 configuration. TD3 uses debug_fast_v1 by default. A short run tests checkpoint creation and replay. It does not establish convergence.
+
+Replay loads the final actor and environment settings from the training directory. Use trusted checkpoints. Check `episodes.policy_eval.end_reason` in summary.json. Successful holds report `success_hold`. Other outcomes include `timeout`, `unsafe_depth`, `invalid_state` and `rollout_limit`. Use separate run directories for separate experiments.
+
 ## What is included
 
 - Simplified six-DOF AUV dynamics implemented with Torch.
