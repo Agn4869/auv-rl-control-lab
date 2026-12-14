@@ -105,6 +105,17 @@ TD3_RUNTIME_PRESETS: dict[str, dict[str, float | int | str]] = {
 }
 
 
+# Experimental fixed-weight imitation baseline, evaluated separately by seed.
+TD3_RUNTIME_PRESETS["pd_guided_v1"] = {
+    **TD3_RUNTIME_PRESETS["debug_fast_v1"],
+    "pd_demo_episodes": 2,
+    "lambda_bc_init": 100.0,
+    "lambda_bc_min": 100.0,
+    "lambda_bc_max": 100.0,
+    "eval_interval": 4096,
+}
+
+
 PPO_RUNTIME_PRESETS: dict[str, dict[str, float | int | str]] = {
     "p620_v1": {
         "device": "cuda",

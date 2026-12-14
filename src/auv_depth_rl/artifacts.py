@@ -406,8 +406,7 @@ def row_with_state(
 
 def load_td3_actor(model_prefix: str, *, device: str = "auto") -> Callable[[np.ndarray], float]:
     import torch
-    import torch.nn as nn
-    import torch.nn.functional as functional
+    from auv_depth_rl.algorithms.td3 import Actor
 
     actor_path = Path(model_prefix + "_actor.pt")
     if not actor_path.is_file():
@@ -418,31 +417,12 @@ def load_td3_actor(model_prefix: str, *, device: str = "auto") -> Callable[[np.n
     else:
         resolved_device = device
 
-    class CompatibleTD3Actor(nn.Module):
-        def __init__(self, state_dim: int = 8, action_dim: int = 1, max_action: float = 1.0):
-            super().__init__()
-            self.l1 = nn.Linear(state_dim, 256)
-            self.l2 = nn.Linear(256, 256)
-            self.l3 = nn.Linear(256, action_dim)
-            self.register_buffer(
-                "action_scale",
-                torch.full((action_dim,), float(max_action), dtype=torch.float32),
-            )
-
-        def forward(self, state: torch.Tensor) -> torch.Tensor:
-            action = functional.relu(self.l1(state))
-            action = functional.relu(self.l2(action))
-            action = torch.tanh(self.l3(action))
-            return action * self.action_scale
-
     state_dict = torch.load(actor_path, map_location=resolved_device)
-    max_action = 1.0
-    if "action_scale" in state_dict:
-        scale_tensor = torch.as_tensor(state_dict["action_scale"], dtype=torch.float32).reshape(-1)
-        if scale_tensor.numel() > 0:
-            max_action = float(scale_tensor[0].item())
-    actor = CompatibleTD3Actor(max_action=max_action).to(resolved_device)
-    actor.load_state_dict(state_dict, strict=False)
+    actor = Actor(state_dim=state_dict["l1.weight"].shape[1], action_dim=1, max_action=1.0)
+    # Older actors had no scale buffer and used unit-normalized output.
+    state_dict.setdefault("action_scale", actor.action_scale)
+    actor.load_state_dict(state_dict)
+    actor.to(resolved_device)
     actor.eval()
 
     def select_action(state: np.ndarray) -> float:

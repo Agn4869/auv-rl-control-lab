@@ -652,8 +652,8 @@ def build_env_config(args: argparse.Namespace) -> DepthEnvConfig:
     )
 
 
-def main() -> None:
-    args = parse_args()
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
     set_seed(args.seed)
@@ -794,7 +794,6 @@ def main() -> None:
             success_hold_steps=max(10000, int(args.max_steps) + max_tail_steps + 1),
             failure_depth_margin=max(float(config.failure_depth_margin), 100.0),
             safety_depth_multiplier=max(float(config.safety_depth_multiplier), 100.0),
-            depth_limit=max(float(config.depth_limit), 100.0),
         )
         hold_tail_env = DepthVectorEnv(num_envs=1, config=hold_tail_config, device=args.device)
 
@@ -974,7 +973,7 @@ def main() -> None:
                 tail_action.detach().cpu().numpy()[0],
                 next_tail_obs.detach().cpu().numpy()[0],
                 float(tail_reward[0].detach().cpu().item()),
-                float(tail_done_tensor[0].detach().cpu().item()),
+                float(tail_info["terminated"][0].item()),
             )
             add_recent_replay_count(1)
             global_steps += 1
@@ -1531,17 +1530,9 @@ def main() -> None:
             return
 
         demo_steps = max(int(args.pd_demo_steps), 1)
-        pd_config = replace(
-            config,
-            max_steps=max(int(config.max_steps), demo_steps),
-            success_bonus=0.0,
-            reward_success_step_bonus=0.0,
-            success_hold_steps=max(10000, demo_steps + 1),
-            failure_depth_margin=max(float(config.failure_depth_margin), 100.0),
-            safety_depth_multiplier=max(float(config.safety_depth_multiplier), 100.0),
-            depth_limit=max(float(config.depth_limit), 100.0),
-        )
-        pd_env = DepthVectorEnv(num_envs=1, config=pd_config, device=args.device)
+        # Demonstrations enter the same replay buffer as online transitions.
+        # Keep observation scales, rewards and terminal conditions identical.
+        pd_env = DepthVectorEnv(num_envs=1, config=config, device=args.device)
         target_depth_value = float(args.fixed_aim_depth)
         pd_tail_episode_count = 0
 
@@ -1602,7 +1593,7 @@ def main() -> None:
                     action_array,
                     next_pd_obs.detach().cpu().numpy()[0],
                     float(pd_reward[0].detach().cpu().item()),
-                    float(pd_done[0].detach().cpu().item()),
+                    float(pd_info["terminated"][0].item()),
                 )
                 pd_demo_transition_count += 1
                 reward_sum += float(pd_reward[0].detach().cpu().item())
@@ -1749,7 +1740,7 @@ def main() -> None:
             action.detach().cpu().numpy(),
             next_obs.detach().cpu().numpy(),
             reward.detach().cpu().numpy(),
-            done.detach().cpu().numpy(),
+            info["terminated"].detach().cpu().numpy(),
         )
         add_recent_replay_count(args.num_envs)
         global_steps += args.num_envs

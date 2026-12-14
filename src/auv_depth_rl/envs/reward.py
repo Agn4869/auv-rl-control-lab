@@ -5,6 +5,27 @@ import torch
 from .utils import IDX_DEPTH, IDX_PITCH, IDX_Q, IDX_U, IDX_W, R2D, DepthEnvConfig, stern_from_action
 
 
+# Only additive terms, not diagnostic scales or proximity subtotals.
+REWARD_KEYS = (
+    "reward_depth",
+    "reward_pitch",
+    "reward_q",
+    "reward_elevator_delta",
+    "reward_elevator_mag",
+    "reward_overshoot",
+    "reward_brake_depth_rate",
+    "reward_brake_stern",
+    "reward_brake_wrong_sign",
+    "reward_proximity_bonus",
+    "reward_progress",
+    "reward_stall",
+    "reward_success_step_bonus",
+    "reward_stable_hold",
+    "reward_hold_milestone",
+    "reward_success_bonus",
+)
+
+
 def _batched_state(state: torch.Tensor) -> tuple[torch.Tensor, bool]:
     if state.ndim == 1:
         return state.unsqueeze(0), True
@@ -309,25 +330,6 @@ def compute_depth_reward(
         torch.zeros_like(depth_error),
     )
 
-    reward = (
-        reward_depth
-        + reward_pitch
-        + reward_q
-        + reward_elevator_delta
-        + reward_elevator_mag
-        + reward_overshoot
-        + reward_brake_depth_rate
-        + reward_brake_stern
-        + reward_brake_wrong_sign
-        + reward_proximity
-        + reward_progress
-        + reward_stall
-        + reward_success_step_bonus
-        + reward_stable_hold
-        + reward_hold_milestone
-        + reward_success_bonus
-    )
-
     components: dict[str, torch.Tensor] = {
         "reward_depth": reward_depth,
         "reward_pitch": reward_pitch,
@@ -377,6 +379,7 @@ def compute_depth_reward(
         "success_counter": next_success_counter,
         "success": success,
     }
+    reward = sum(components[key] for key in REWARD_KEYS)
     if squeeze:
         reward = reward[0]
         components = {key: value[0] for key, value in components.items()}
