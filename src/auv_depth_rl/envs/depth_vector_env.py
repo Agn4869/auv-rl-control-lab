@@ -247,11 +247,11 @@ class DepthVectorEnv:
         self.unsafe_depth = (self.state[:, IDX_DEPTH] > safety_depth) | self.depth_limit
         self.invalid_state = torch.isnan(self.state).any(dim=1)
         self.done = already_done | self.success | self.timeout | self.unsafe_depth | self.invalid_state
+        # Terminal events take precedence over a simultaneous time limit.
         self.terminal_code = torch.zeros_like(self.terminal_code)
-        self.terminal_code = torch.where(self.success, torch.full_like(self.terminal_code, 1), self.terminal_code)
-        self.terminal_code = torch.where(self.depth_limit, torch.full_like(self.terminal_code, 2), self.terminal_code)
-        self.terminal_code = torch.where(self.timeout, torch.full_like(self.terminal_code, 3), self.terminal_code)
-        self.terminal_code = torch.where(self.invalid_state, torch.full_like(self.terminal_code, 4), self.terminal_code)
+        for flag, code in ((self.timeout, 3), (self.success, 1),
+                           (self.unsafe_depth, 2), (self.invalid_state, 4)):
+            self.terminal_code = torch.where(flag, code, self.terminal_code)
         info = components
         info["target_depth"] = self.target_depth.clone()
         info["reference_depth"] = self.reference_depth.clone()
@@ -260,6 +260,9 @@ class DepthVectorEnv:
         info["steps"] = self.steps.clone()
         info["success_hold"] = self.success.clone()
         info["depth_limit"] = self.depth_limit.clone()
+        # A time limit ends the episode but still permits value bootstrapping.
+        info["terminated"] = self.success | self.unsafe_depth | self.invalid_state
+        info["truncated"] = self.timeout & ~info["terminated"]
         info["timeout"] = self.timeout.clone()
         info["unsafe_depth"] = self.unsafe_depth.clone()
         info["invalid_state"] = self.invalid_state.clone()

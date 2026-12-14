@@ -6,6 +6,8 @@ This repository is the public research core of the project. It contains a headle
 
 ## MarineRoboLab task plugin
 
+[Managed evaluation and TD3 with PD demonstrations](docs/pd_guided_v1.md) · [Per-seed results](docs/pd_guided_v1.json)
+
 This repository is the first external task for [MarineRoboLab](https://github.com/Agn4869/MarineRoboLab). The standalone commands below still work without the framework. To use the plugin, install both repositories in the same Python 3.10+ environment. Run from the directory containing both checkouts.
 
 ```bash

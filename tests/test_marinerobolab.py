@@ -55,3 +55,47 @@ def test_train_and_replay_saved_config(tmp_path):
     assert summary["episodes"]["policy_eval"]["steps"] == 8
     assert summary["episodes"]["policy_eval"]["end_reason"] == "timeout"
     assert (out / "trajectory.csv").is_file()
+
+
+def test_managed_and_native_transitions_match():
+    from auv_depth_rl.envs import DepthSingleEnv
+
+    config = DepthEnvConfig(fixed_target_depth=3.0, max_steps=5)
+    native = DepthSingleEnv(config=config)
+    managed = lab.make(TASK, config=config)
+    assert torch.equal(native.reset(), managed.reset()[0])
+    for action in (2.0, 0.1, -0.4, -1.0, 0.0):
+        obs, reward, done, info = native.step(action)
+        got, total, terminal, timeout, details = managed.step(action)
+        assert torch.equal(obs, got)
+        assert total == pytest.approx(reward, abs=1e-6)
+        assert len(details["reward_terms"]) == 16
+        assert details["observations"]["depth_error"] == obs[0]
+        assert done == (terminal or timeout)
+        assert terminal == info["terminated"]
+    assert timeout and not terminal
+
+
+def test_custom_reward_and_finite_action():
+    cfg = lab.load_env_cfg(TASK)
+    cfg.rewards = {"effort": lab.RewardTerm(lambda t: abs(t.action), -2)}
+    env = lab.make(TASK, cfg=cfg)
+    env.reset()
+    with pytest.raises(ValueError, match="finite"):
+        env.step(float("nan"))
+    assert env.step(0.25)[1] == -0.5
+    assert "effort" not in lab.load_env_cfg(TASK).rewards
+
+
+def test_vector_bootstrap_mask():
+    from auv_depth_rl.envs import DepthVectorEnv
+
+    cfg = DepthEnvConfig(fixed_target_depth=3.0, max_steps=1)
+    env = DepthVectorEnv(num_envs=2, config=cfg, device="cpu")
+    env.reset()
+    env.state[1, 2] = 5.0
+    _, _, done, info = env.step(torch.zeros(2))
+    assert done.tolist() == [True, True]
+    assert info["terminated"].tolist() == [False, True]
+    assert info["truncated"].tolist() == [True, False]
+    assert info["terminal_code"].tolist() == [3, 2]

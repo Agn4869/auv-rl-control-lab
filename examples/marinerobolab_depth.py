@@ -6,7 +6,7 @@ import marinerobolab as lab
 
 def main():
     task = lab.make("MarineRoboLab-AUV-Depth-v0", device="cpu")
-    cfg = task.env.config
+    cfg = task.backend.env.config
 
     def pd(obs):
         # Same sign convention and gains as train_td3.seed_pd_demonstrations.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "auv-rl-control-lab"
-version = "0.1.0"
+version = "0.2.0"
 description = "AUV depth-control research core with classical control and reinforcement learning"
 readme = "README.md"
 requires-python = ">=3.8"

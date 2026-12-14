@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 from pathlib import Path
 
-from marinerobolab import Task
+from marinerobolab import EnvCfg, RewardTerm, Task, TerminationTerm
+
+from .envs.reward import REWARD_KEYS
 
 from .envs import DepthEnvConfig, DepthSingleEnv
 
@@ -33,8 +36,32 @@ class DepthTask:
             raise RuntimeError("Call reset() before stepping a new episode")
         obs, reward, done, info = self.env.step(action)
         self._done = done
-        terminal = info["success_hold"] or info["unsafe_depth"] or info["invalid_state"]
-        return obs, reward, terminal, info["timeout"] and not terminal, info
+        return obs, reward, info["terminated"], info["truncated"], info
+
+
+def _stern(action):
+    value = float(action)
+    if not math.isfinite(value):
+        raise ValueError("Expected a finite normalized stern command")
+    return max(-1.0, min(1.0, value))
+
+
+def depth_cfg():
+    """Expose the same additive reward terms as the vectorized trainer."""
+    return EnvCfg(
+        observations={
+            "policy": lambda step: step.observation,
+            "depth_error": lambda step: step.observation[0],
+        },
+        actions={"normalized_stern": _stern},
+        rewards={
+            key: RewardTerm(lambda step, k=key: step.info[k]) for key in REWARD_KEYS
+        },
+        terminations={
+            key: TerminationTerm(lambda step, k=key: step.info[k], timeout=key == "timeout")
+            for key in ("success_hold", "unsafe_depth", "invalid_state", "timeout")
+        },
+    )
 
 
 def train(argv):
@@ -69,4 +96,4 @@ def play(argv):
     rollout.run(options, config)
 
 
-DEPTH = Task(make_env=DepthTask, train=train, play=play)
+DEPTH = Task(make_env=DepthTask, train=train, play=play, env_cfg=depth_cfg)

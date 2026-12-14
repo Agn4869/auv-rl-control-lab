@@ -1,0 +1,81 @@
+{
+  "target_m": 3.0,
+  "runs": [
+    {
+      "seed": 0,
+      "steps": 320,
+      "end_reason": "timeout",
+      "depth_m": 2.9969985485076904,
+      "reward": 559.8868072359455,
+      "reward_terms": {
+        "reward_depth": -503.160726843118,
+        "reward_pitch": -6.491188514395162,
+        "reward_q": -3.389667050931166,
+        "reward_elevator_delta": -0.3337167174755109,
+        "reward_elevator_mag": -0.62733444366404,
+        "reward_overshoot": -20.314225788350086,
+        "reward_brake_depth_rate": 0.0,
+        "reward_brake_stern": 0.0,
+        "reward_brake_wrong_sign": 0.0,
+        "reward_proximity_bonus": 1087.0026709735394,
+        "reward_progress": 8.990995645523071,
+        "reward_stall": -2.0500000305473804,
+        "reward_success_step_bonus": 0.0,
+        "reward_stable_hold": 0.26000000536441803,
+        "reward_hold_milestone": 0.0,
+        "reward_success_bonus": 0.0
+      }
+    },
+    {
+      "seed": 1,
+      "steps": 320,
+      "end_reason": "timeout",
+      "depth_m": 3.8163042068481445,
+      "reward": 631.3330730503125,
+      "reward_terms": {
+        "reward_depth": -555.2060886844993,
+        "reward_pitch": -5.922819420422002,
+        "reward_q": -3.223756038223655,
+        "reward_elevator_delta": -0.25077932481883636,
+        "reward_elevator_mag": -0.5689817295851753,
+        "reward_overshoot": -49.49655829864787,
+        "reward_brake_depth_rate": 0.0,
+        "reward_brake_stern": 0.0,
+        "reward_brake_wrong_sign": 0.0,
+        "reward_proximity_bonus": 1241.8109692037106,
+        "reward_progress": 6.551087379455566,
+        "reward_stall": -2.9000000432133675,
+        "reward_success_step_bonus": 0.0,
+        "reward_stable_hold": 0.5400000065565109,
+        "reward_hold_milestone": 0.0,
+        "reward_success_bonus": 0.0
+      }
+    },
+    {
+      "seed": 2,
+      "steps": 166,
+      "end_reason": "success_hold",
+      "depth_m": 2.8705530166625977,
+      "reward": 179.25714131747793,
+      "reward_terms": {
+        "reward_depth": -417.3109839372337,
+        "reward_pitch": -4.0853595389612565,
+        "reward_q": -1.6673550301748037,
+        "reward_elevator_delta": -0.10503564578345959,
+        "reward_elevator_mag": -0.29048700875137,
+        "reward_overshoot": -0.6316783631373255,
+        "reward_brake_depth_rate": 0.0,
+        "reward_brake_stern": 0.0,
+        "reward_brake_wrong_sign": 0.0,
+        "reward_proximity_bonus": 584.0363818109035,
+        "reward_progress": 8.611659049987793,
+        "reward_stall": -1.9000000283122063,
+        "reward_success_step_bonus": 0.0,
+        "reward_stable_hold": 0.6000000089406967,
+        "reward_hold_milestone": 0.0,
+        "reward_success_bonus": 12.0
+      }
+    }
+  ],
+  "successes": 1
+}
