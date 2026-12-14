@@ -99,3 +99,26 @@ def test_vector_bootstrap_mask():
     assert info["terminated"].tolist() == [False, True]
     assert info["truncated"].tolist() == [True, False]
     assert info["terminal_code"].tolist() == [3, 2]
+
+
+def test_control_benchmark(tmp_path):
+    from auv_depth_rl.control_benchmark import compare, controllers, save_report
+    from auv_depth_rl.marinerobolab import DepthTask
+
+    cfg = DepthTask().env.config
+    methods = controllers(cfg)
+    runs = compare(cfg, methods)
+    assert set(runs) == {"PD", "ADRC"}
+    assert all(run.reason == "success_hold" for run in runs.values())
+    assert all(abs(run.samples[-1].value - 3) < 0.3 for run in runs.values())
+    report = save_report(tmp_path, runs, {})
+    assert report["common_steps"] == min(len(run.samples) for run in runs.values())
+    assert len({r["common"]["duration_s"] for r in report["methods"].values()}) == 1
+    for name in ("tracking.csv", "metrics.json", "tracking.png"):
+        assert (tmp_path / name).stat().st_size > 0
+    cfg.max_steps = 5
+    again = compare(cfg, methods)
+    assert runs["ADRC"].samples[:5] == again["ADRC"].samples
+    cfg.action_mode = "stern_rate"
+    with pytest.raises(ValueError, match="direct"):
+        compare(cfg, methods)

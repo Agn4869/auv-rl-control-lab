@@ -96,4 +96,10 @@ def play(argv):
     rollout.run(options, config)
 
 
-DEPTH = Task(make_env=DepthTask, train=train, play=play, env_cfg=depth_cfg)
+def benchmark(argv):
+    from .control_benchmark import main
+
+    main(argv)
+
+
+DEPTH = Task(benchmark=benchmark, make_env=DepthTask, train=train, play=play, env_cfg=depth_cfg)
